@@ -69,8 +69,39 @@ const closest = (key: string, names: string[]): string | undefined => {
 
 const LOOKS_JSON = /^(-?\d+(\.\d+)?([eE][+-]?\d+)?|true|false|null|\[[\s\S]*\]|\{[\s\S]*\})$/;
 
+/** Every non-null type a schema admits, looking through anyOf/oneOf. */
+const unionTypes = (s: JsonSchema | undefined): string[] => {
+  if (!s) return [];
+  const alts = s.anyOf ?? s.oneOf;
+  if (alts) return [...new Set(alts.flatMap(unionTypes))];
+  if (Array.isArray(s.enum) && s.enum.every((v) => typeof v === "string")) return ["string"];
+  const t = Array.isArray(s.type) ? s.type : s.type ? [s.type] : s.properties ? ["object"] : [];
+  return t.filter((x) => x !== "null");
+};
+
+const arrayBranch = (s: JsonSchema | undefined): JsonSchema | undefined =>
+  (s?.anyOf ?? s?.oneOf)?.find((a) => unionTypes(a).includes("array")) ?? (unionTypes(s).includes("array") ? s : undefined);
+
 /** A command-line string → the value the schema asks for; without a schema, only obvious JSON is parsed. */
 export const coerce = (raw: string, schema: JsonSchema | undefined): unknown => {
+  const types = unionTypes(schema);
+  // Unions like `string | string[]` (common in Python servers: "a list, or the list as a JSON string"):
+  // structured input wins. JSON-looking text is parsed; a bare value fills a list of scalars.
+  if (types.includes("string") && types.length > 1) {
+    const v = raw.trim();
+    if ((v.startsWith("[") && types.includes("array")) || (v.startsWith("{") && types.includes("object"))) {
+      try {
+        return JSON.parse(v);
+      } catch {
+        return raw;
+      }
+    }
+    const arr = arrayBranch(schema);
+    const itemTypes = unionTypes(arr?.items);
+    if (arr && (!itemTypes.length || itemTypes.every((x) => x !== "object" && x !== "array")))
+      return v.split(",").map((x) => x.trim()).filter(Boolean).map((x) => coerce(x, arr.items));
+    return raw;
+  }
   const t = schemaType(schema);
   if (t === "string") return raw;
   if (t === "array" && !raw.trim().startsWith("[")) {

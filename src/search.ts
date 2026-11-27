@@ -37,7 +37,7 @@ export type Hit = { doc: Doc; score: number };
 // ---------- text processing ----------
 
 const STOP = new Set(
-  "a an the of to in on for and or with by is are be this that it as at from use used using when your you can will if into any all via my me mine i we our us they them their he she his her its do does please want need should would could some".split(" "),
+  "a an the of to in on for and or with by is are be this that it as at from use used using when your you can will if into any all via my me mine i we our us how what which much many did done they them their he she his her its do does please want need should would could some".split(" "),
 );
 
 export const splitWords = (s: string): string[] =>
@@ -125,7 +125,22 @@ export const parseQuery = (raw: string): Query => {
 
 // ---------- index ----------
 
-const FIELD_WEIGHT = { name: 3, title: 2, server: 1.2, description: 1, params: 0.6, extra: 0.5 } as const;
+const FIELD_WEIGHT = { name: 3, title: 2, server: 1.2, description: 1, detail: 1, params: 0.6, extra: 0.5 } as const;
+
+/** The lead of a description says what the tool is; the rest (examples, parameter docs) is detail. */
+const LEAD_CHARS = 600;
+
+/**
+ * Detail text counts once per term, lightly: otherwise a 30 KB description both floods term
+ * frequencies and, through BM25 length normalization, buries its own first sentence.
+ */
+const DETAIL_WEIGHT = 0.25;
+
+const splitLead = (s: string): [string, string] => {
+  if (s.length <= LEAD_CHARS) return [s, ""];
+  const cut = s.lastIndexOf(" ", LEAD_CHARS);
+  return [s.slice(0, cut > 200 ? cut : LEAD_CHARS), s.slice(cut > 200 ? cut : LEAD_CHARS)];
+};
 
 export type Index = {
   docs: Doc[];
@@ -142,7 +157,8 @@ const docFields = (d: Doc): [keyof typeof FIELD_WEIGHT, string | undefined][] =>
   ["name", d.name],
   ["title", d.title],
   ["server", d.serverText],
-  ["description", d.description],
+  ["description", splitLead(d.description)[0]],
+  ["detail", splitLead(d.description)[1]],
   ["params", d.params.map((p) => `${p.name} ${p.description ?? ""}`).join(" ")],
   ["extra", d.extra?.join(" ")],
 ];
@@ -150,8 +166,13 @@ const docFields = (d: Doc): [keyof typeof FIELD_WEIGHT, string | undefined][] =>
 export const buildIndex = (docs: Doc[]): Index => {
   const tf = docs.map((d) => {
     const m = new Map<string, number>();
-    for (const [field, text] of docFields(d))
+    for (const [field, text] of docFields(d)) {
+      if (field === "detail") {
+        for (const t of new Set(tokenize(text))) m.set(t, (m.get(t) ?? 0) + DETAIL_WEIGHT);
+        continue;
+      }
       for (const t of tokenize(text)) m.set(t, (m.get(t) ?? 0) + FIELD_WEIGHT[field]);
+    }
     return m;
   });
   const len = tf.map((m) => [...m.values()].reduce((a, b) => a + b, 0));
@@ -225,9 +246,13 @@ const SYNONYMS: Record<string, string[]> = {
   user: ["member", "people"],
   people: ["user", "member"],
   money: ["transaction", "account"],
-  spend: ["transaction", "spending", "cashflow"],
-  spending: ["transaction", "cashflow"],
-  expense: ["transaction"],
+  spend: ["cost", "transaction", "spending", "cashflow"],
+  spent: ["cost", "spend", "transaction"],
+  spending: ["cost", "transaction", "cashflow"],
+  expense: ["cost", "transaction"],
+  bill: ["cost", "billing", "invoice", "charge"],
+  price: ["pricing", "cost"],
+  cheaper: ["optimization", "saving", "cost"],
   balance: ["account"],
   repo: ["repository"],
   pr: ["pull", "request"],

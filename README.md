@@ -48,7 +48,9 @@ coz ls                                   # reads your existing mcpServers config
 
 - **Repairing arguments.** Names match regardless of case and separators, so `--order-by` and
   `order_by` both become `orderBy`. Values that arrive as JSON are converted too: `"5"` → `5`,
-  `"a,b"` → `["a","b"]`, `"true"` → `true`. These are applied only when the mapping is unambiguous.
+  `"a,b"` → `["a","b"]`, `"true"` → `true`. For union types such as `string | string[]` (common in
+  Python servers), structured input wins: `--metrics Cost` sends `["Cost"]`, and JSON text is sent
+  parsed. These are applied only when the mapping is unambiguous.
 - **Unknown names are rejected** with a "did you mean" suggestion instead of being sent to a server
   that would ignore them. `--loose` sends them anyway.
 - **Flag names shared with coz.** When a tool parameter has the same name as an coz flag

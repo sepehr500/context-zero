@@ -224,3 +224,20 @@ test("repair: names by case/separator, types from JSON-ish values, unknown names
   assert.deepEqual(run(["x", "--sort", "name"], true), { query: "x", sort: "name" });
   assert.throws(() => run(["x", "y"]), /unexpected argument "y"/);
 });
+
+test("union params: structured input wins (string|string[], string|object[])", () => {
+  const U = {
+    type: "object",
+    properties: {
+      metrics: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }, { type: "null" }] },
+      group_by: { anyOf: [{ type: "string" }, { type: "array", items: { type: "object" } }, { type: "null" }] },
+      filter: { anyOf: [{ type: "string" }, { type: "object" }, { type: "null" }] },
+    },
+  };
+  assert.deepEqual(buildArgs(["metrics=UnblendedCost"], U), { metrics: ["UnblendedCost"] });
+  assert.deepEqual(buildArgs(["metrics=UnblendedCost,BlendedCost"], U), { metrics: ["UnblendedCost", "BlendedCost"] });
+  assert.deepEqual(buildArgs(['group_by=[{"Type":"DIMENSION","Key":"SERVICE"}]'], U), { group_by: [{ Type: "DIMENSION", Key: "SERVICE" }] });
+  assert.deepEqual(buildArgs(["group_by=SERVICE"], U), { group_by: "SERVICE" }, "can't build objects from a word: pass through");
+  assert.deepEqual(buildArgs(['filter={"Dimensions":{"Key":"SERVICE"}}'], U), { filter: { Dimensions: { Key: "SERVICE" } } });
+  assert.deepEqual(buildArgs(["filter=plain"], U), { filter: "plain" });
+});

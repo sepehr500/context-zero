@@ -45,7 +45,7 @@ const section = (servers: ServerRow[]): string => {
     "- Before saying a capability is missing, run `coz search <what you need>`. It ranks tools and skills together, a page at a time; the stderr footer prints the exact next-page command. `coz ls` lists servers.",
     "- Inspect, then call: `coz <server.tool> --help`, then `coz <server.tool> <required…> --param value` (also `param=value`, `param:=<json>`, `param=@file` for file contents, `param=@-` for stdin, `--each` maps NDJSON lines). stdout is pure data, so chain with jq, xargs, or pipes. Images in results are attached for you to see.",
     "- A `skill:<name>` hit is a set of instructions: load it with `coz skill show <name>` and follow it.",
-    "- Keep output small: use the tool's own limit/filter params and `| jq`. Exit 3 means sign-in or trust is needed: relay the printed hint to the user.",
+    "- Keep output small: use the tool's own limit/filter params and `| jq`. Calls can be slow or billed per request: to process a result in several steps, save it once (`coz … > /tmp/r.json`) and iterate on the file instead of calling again. Exit 3 means sign-in or trust is needed: relay the printed hint to the user.",
     "- In codemode, call it through tools.bash; `coz call` prints only data on success, so `JSON.parse(r.output)` works.",
   ].join("\n");
 };
