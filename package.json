@@ -1,0 +1,44 @@
+{
+  "name": "context-zero",
+  "version": "0.1.0",
+  "description": "Context Zero: every MCP server and agent skill behind one Unix CLI (coz), at near-zero context cost.",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "coz": "bin/coz"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test --disable-warning=ExperimentalWarning test/*.test.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p pi/tsconfig.json"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "yaml": "^2.8.1"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "^1.6.1",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "zod": "^4.6.7"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sepehr500/context-zero.git"
+  },
+  "homepage": "https://github.com/sepehr500/context-zero",
+  "bugs": {
+    "url": "https://github.com/sepehr500/context-zero/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "cli",
+    "agent",
+    "skills",
+    "pi"
+  ]
+}

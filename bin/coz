@@ -1,0 +1,4 @@
+#!/bin/sh
+# Resolve symlinks so ~/.local/bin/coz → repo checkout works.
+self=$(readlink -f "$0")
+exec node --disable-warning=ExperimentalWarning "$(dirname "$self")/../src/cli.ts" "$@"
