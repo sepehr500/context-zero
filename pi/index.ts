@@ -10,17 +10,27 @@
  *   - /coz: status, login, logout, trust, restart.
  */
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { extname, join, sep } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, extname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { loadServers, projectRoot } from "../src/config.ts";
 import { ensurePrivateDir, OUT_DIR } from "../src/paths.ts";
 import { approve, trustState } from "../src/trust.ts";
 import { type ServerRow, showPanel } from "./panel.ts";
 
-const COZ = process.env.COZ_BIN || "coz";
+const BIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../bin");
+const BUNDLED_COZ = join(BIN_DIR, "coz");
+const COZ = process.env.COZ_BIN || (existsSync(BUNDLED_COZ) ? BUNDLED_COZ : "coz");
 const GUARD_BYTES = Number(process.env.COZ_GUARD_BYTES ?? 10_000);
 const CONFIRM = (process.env.COZ_CONFIRM ?? "destructive") !== "off";
+
+const ensureBundledBinOnPath = (): void => {
+  if (process.env.COZ_BIN || !existsSync(BUNDLED_COZ)) return;
+  const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === "path") ?? "PATH";
+  const entries = (process.env[pathKey] ?? "").split(delimiter).filter(Boolean);
+  if (!entries.includes(BIN_DIR)) process.env[pathKey] = [BIN_DIR, ...entries].join(delimiter);
+};
 
 type SkillRow = { name: string; dir: string; native: boolean };
 
@@ -90,6 +100,7 @@ const attachImages = (text: string): { type: "image"; data: string; mimeType: st
 };
 
 export default function coz(pi: ExtensionAPI) {
+  ensureBundledBinOnPath();
   let servers: ServerRow[] = [];
   const destructive = new Map<string, boolean>();
 

@@ -22,6 +22,29 @@ coz skill show pdf-tools                  # load a skill's instructions
 
 Requires Node.js 24 or newer, which runs the TypeScript sources directly, with no build step.
 
+**As a Pi package** (includes the extension and bundled `coz` CLI):
+
+```sh
+pi install npm:context-zero
+```
+
+Or install directly from GitHub:
+
+```sh
+pi install git:github.com/sepehr500/context-zero
+```
+
+Disable Pi's built-in MCP extension (via `pi config` or `"-builtin:mcp"` in `extensions` in `~/.pi/agent/settings.json`) so MCP servers aren't loaded twice.
+
+**Standalone CLI** (for use outside Pi):
+
+```sh
+npm install -g context-zero
+coz ls                                   # reads your existing mcpServers configs
+```
+
+**From source:**
+
 ```sh
 git clone https://github.com/sepehr500/context-zero && cd context-zero
 npm ci --omit=dev
@@ -121,11 +144,13 @@ Skills with `disable-model-invocation: true` don't appear in search.
 
 ## Pi extension (`pi/`)
 
-Add the repo's `pi` directory to `extensions` in `~/.pi/agent/settings.json`, and keep `-builtin:mcp`:
+Install with `pi install npm:context-zero` (or add a local checkout's `pi` directory to `extensions` in `~/.pi/agent/settings.json`), and disable Pi's built-in MCP extension:
 
 ```json
-{ "extensions": ["-builtin:mcp", "/path/to/context-zero/pi"] }
+{ "extensions": ["-builtin:mcp"] }
 ```
+
+The extension automatically puts its bundled `coz` binary on `PATH` inside Pi (override with `COZ_BIN`).
 
 - **System prompt.** It replaces `<available_skills>` with a short `<coz>` section. It edits
   `systemPromptOptions` directly, so the prompt cache survives.

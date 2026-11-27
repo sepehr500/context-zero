@@ -3,27 +3,55 @@
   "version": "0.1.0",
   "description": "Context Zero: every MCP server and agent skill behind one Unix CLI (coz), at near-zero context cost.",
   "type": "module",
-  "private": true,
   "bin": {
     "coz": "bin/coz"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "pi/*.ts",
+    "src",
+    "assets/mascot.png",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "pi": {
+    "extensions": ["./pi/index.ts"],
+    "image": "https://raw.githubusercontent.com/sepehr500/context-zero/main/assets/mascot.png"
   },
   "engines": {
     "node": ">=24"
   },
   "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
     "test": "node --test --disable-warning=ExperimentalWarning test/*.test.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p pi/tsconfig.json"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "yaml": "^2.8.1"
+    "yaml": "^2.8.1",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@earendil-works/pi-tui": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^1.6.1",
     "@types/node": "^24.0.0",
-    "typescript": "^5.9.0",
-    "zod": "^4.6.7"
+    "typescript": "^5.9.0"
   },
+  "author": "Sepehr Sobhani",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -34,11 +62,13 @@
     "url": "https://github.com/sepehr500/context-zero/issues"
   },
   "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi",
     "mcp",
     "model-context-protocol",
     "cli",
     "agent",
-    "skills",
-    "pi"
+    "skills"
   ]
 }

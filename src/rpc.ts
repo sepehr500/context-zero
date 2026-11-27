@@ -1,6 +1,6 @@
 import { readdirSync, statSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
-import { dirname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ErrorCode } from "./errors.ts";
 import { sha } from "./util.ts";
@@ -11,14 +11,16 @@ export type Response =
   | { id: number; error: { code: ErrorCode; message: string; hint?: string } }
   | { id: number; progress: string };
 
-export const SRC_DIR = dirname(fileURLToPath(import.meta.url));
-export const DAEMON_ENTRY = join(SRC_DIR, "daemon.ts");
+const SELF_FILE = fileURLToPath(import.meta.url);
+const SELF_EXT = extname(SELF_FILE);
+export const SRC_DIR = dirname(SELF_FILE);
+export const DAEMON_ENTRY = join(SRC_DIR, `daemon${SELF_EXT}`);
 
 /** Code version: changes whenever a source file changes, so a stale daemon is replaced automatically. */
 export const codeVersion = (): string =>
   sha(
     readdirSync(SRC_DIR)
-      .filter((f) => f.endsWith(".ts"))
+      .filter((f) => f.endsWith(SELF_EXT))
       .sort()
       .map((f) => {
         const s = statSync(join(SRC_DIR, f));
