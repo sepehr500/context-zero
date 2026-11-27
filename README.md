@@ -135,7 +135,7 @@ Add the repo's `pi` directory to `extensions` in `~/.pi/agent/settings.json`, an
   files in coz's private output directory are attached, at most 4 per result.
 - **Confirmation.** It asks before `coz call` runs a tool that declares `destructiveHint`
   (`COZ_CONFIRM=off` turns this off).
-- **`/coz` panel:** a server manager like Pi's `/mcp`. Servers that need attention come first. For each server you can:
+- **`/coz` panel:** a popup server manager like Pi's `/mcp`, floating over the transcript. Servers that need attention come first. For each server you can:
   - sign in (opens the browser; esc cancels) or sign out
   - trust a project server
   - reconnect

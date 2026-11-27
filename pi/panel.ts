@@ -6,7 +6,7 @@
  */
 import { spawn } from "node:child_process";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { DynamicBorder, getSelectListTheme, keyHint } from "@earendil-works/pi-coding-agent";
+import { getSelectListTheme, keyHint } from "@earendil-works/pi-coding-agent";
 import { Container, type SelectItem, SelectList, Spacer, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 export type ServerRow = {
@@ -57,6 +57,12 @@ type Menu = {
 
 const MAX_VISIBLE = 12;
 
+/** Floating, centered over the transcript (like a modal) instead of replacing the editor area. */
+const POPUP = {
+  overlay: true,
+  overlayOptions: { anchor: "center", width: "72%", minWidth: 64, maxHeight: "85%", margin: 1 },
+} as const;
+
 class PanelView {
   private content: Container;
   private input?: InputHandler;
@@ -76,14 +82,12 @@ class PanelView {
 
   private frame(title: string, body: (Text | Spacer | SelectList)[], footer?: string): Container {
     const c = new Container();
-    c.addChild(new DynamicBorder((t: string) => this.fg("accent", t)));
     c.addChild(new Text(this.fg("accent", this.theme.bold(title)), 1, 0));
     for (const b of body) c.addChild(b);
     if (footer) {
       c.addChild(new Spacer(1));
       c.addChild(new Text(this.fg("dim", footer), 1, 0));
     }
-    c.addChild(new DynamicBorder((t: string) => this.fg("accent", t)));
     return c;
   }
 
@@ -163,8 +167,19 @@ class PanelView {
     this.tui.requestRender();
   }
 
+  /** A rounded box: every inner line is padded to full width so the transcript never shows through. */
   render(width: number): string[] {
-    return this.content.render(width).map((l: string) => (visibleWidth(l) > width ? truncateToWidth(l, width, "") : l));
+    const inner = Math.max(10, width - 2);
+    const b = (t: string): string => this.fg("accent", t);
+    const fit = (l: string): string => {
+      const t = visibleWidth(l) > inner ? truncateToWidth(l, inner, "") : l;
+      return t + " ".repeat(Math.max(0, inner - visibleWidth(t)));
+    };
+    return [
+      b(`╭${"─".repeat(inner)}╮`),
+      ...this.content.render(inner).map((l: string) => `${b("│")}${fit(l)}${b("│")}`),
+      b(`╰${"─".repeat(inner)}╯`),
+    ];
   }
 
   invalidate(): void {
@@ -224,7 +239,7 @@ export async function showPanel(ctx: ExtensionContext, deps: PanelDeps, initial:
       },
     );
     return view;
-  });
+  }, POPUP);
   await deps.onChanged();
 }
 
