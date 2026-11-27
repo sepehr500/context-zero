@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/mascot.png" width="220" alt="Context Zero mascot: a cute ghost mantis shrimp"></p>
+<p align="center"><img src="assets/mascot.png" width="220" alt="Context Zero mascot: a cute ghost shaped like a zero"></p>
 
 <h1 align="center">Context Zero</h1>
 
