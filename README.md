@@ -25,7 +25,7 @@ Requires Node.js 24 or newer, which runs the TypeScript sources directly, with n
 **As a Pi package** (includes the extension and bundled `coz` CLI):
 
 ```sh
-pi install npm:context-zero
+pi install npm:@sepehr500/context-zero
 ```
 
 Or install directly from GitHub:
@@ -39,7 +39,7 @@ Disable Pi's built-in MCP extension (via `pi config` or `"-builtin:mcp"` in `ext
 **Standalone CLI** (for use outside Pi):
 
 ```sh
-npm install -g context-zero
+npm install -g @sepehr500/context-zero
 coz ls                                   # reads your existing mcpServers configs
 ```
 
@@ -144,7 +144,7 @@ Skills with `disable-model-invocation: true` don't appear in search.
 
 ## Pi extension (`pi/`)
 
-Install with `pi install npm:context-zero` (or add a local checkout's `pi` directory to `extensions` in `~/.pi/agent/settings.json`), and disable Pi's built-in MCP extension:
+Install with `pi install npm:@sepehr500/context-zero` (or add a local checkout's `pi` directory to `extensions` in `~/.pi/agent/settings.json`), and disable Pi's built-in MCP extension:
 
 ```json
 { "extensions": ["-builtin:mcp"] }
