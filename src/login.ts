@@ -20,6 +20,7 @@ export const login = async (def: ServerDef, log: (s: string) => void): Promise<v
     state,
     onRedirect: (url) => {
       log(`Opening browser to sign in to ${def.name}. If it does not open, visit:\n${url.toString()}`);
+      if (process.env.COZ_LOGIN_URL_LINE === "1") log(`COZ_AUTH_URL ${url.toString()}`);
       openBrowser(url.toString());
     },
   });

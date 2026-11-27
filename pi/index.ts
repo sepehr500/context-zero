@@ -13,16 +13,16 @@ import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { loadServers } from "../src/config.ts";
+import { loadServers, projectRoot } from "../src/config.ts";
 import { ensurePrivateDir, OUT_DIR } from "../src/paths.ts";
 import { approve, trustState } from "../src/trust.ts";
+import { type ServerRow, showPanel } from "./panel.ts";
 
 const COZ = process.env.COZ_BIN || "coz";
 const GUARD_BYTES = Number(process.env.COZ_GUARD_BYTES ?? 10_000);
 const CONFIRM = (process.env.COZ_CONFIRM ?? "destructive") !== "off";
 
 type SkillRow = { name: string; dir: string; native: boolean };
-type ServerRow = { name: string; status: string; tools: number };
 
 const lines = (s: string): string[] => s.split("\n").filter((l) => l.trim());
 const parseNdjson = <T>(s: string): T[] =>
@@ -164,16 +164,34 @@ export default function coz(pi: ExtensionAPI) {
     ctx.ui.notify([r.stdout.trim(), r.stderr.trim()].filter(Boolean).join("\n") || `exit ${r.code}`, r.code === 0 ? "info" : "warning");
 
   pi.registerCommand("coz", {
-    description: "coz MCP gateway: status | login <server> | logout <server> | trust | restart",
+    description: "Context Zero: manage MCP servers (sign in, trust, reconnect, tools) · or: status | login <server> | logout <server> | trust | restart",
     getArgumentCompletions: (prefix: string) => {
       const [sub, arg] = prefix.split(/\s+/);
       if (arg !== undefined && (sub === "login" || sub === "logout"))
         return servers.filter((s) => s.name.startsWith(arg)).map((s) => ({ value: `${sub} ${s.name}`, label: s.name }));
-      const subs = ["status", "login", "logout", "trust", "restart"].filter((s) => s.startsWith(sub ?? ""));
+      const subs = ["panel", "status", "login", "logout", "trust", "restart"].filter((s) => s.startsWith(sub ?? ""));
       return subs.length ? subs.map((s) => ({ value: s, label: s })) : null;
     },
     handler: async (args, ctx) => {
-      const [sub = "status", name] = args.trim().split(/\s+/).filter(Boolean);
+      const [sub = ctx.mode === "tui" ? "panel" : "status", name] = args.trim().split(/\s+/).filter(Boolean);
+      if (sub === "panel") {
+        await refreshServers(ctx.cwd);
+        return showPanel(
+          ctx,
+          {
+            cwd: ctx.cwd,
+            projectRoot: projectRoot(ctx.cwd),
+            bin: COZ,
+            run: (a, timeout) => run(a, ctx.cwd, timeout),
+            trust: (names) => {
+              const trusted = trustState();
+              return approve(loadServers(ctx.cwd).servers.filter((s) => s.scope === "project" && names.includes(s.name) && !trusted(s))).length;
+            },
+            onChanged: () => refreshServers(ctx.cwd),
+          },
+          servers,
+        );
+      }
       if (sub === "status") return notifyResult(ctx, await run(["ls"], ctx.cwd, 20_000));
       if (sub === "restart") {
         notifyResult(ctx, await run(["daemon", "restart"], ctx.cwd));

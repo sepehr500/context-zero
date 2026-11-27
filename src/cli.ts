@@ -6,7 +6,8 @@ import { type Opts, type Parsed, parseArgv } from "./args.ts";
 import { assignPositionals, buildArgs, type Io, matchKey, type ParsedToolArgs, parseJsonObject, repairArgs, schemaType, tokensToPairs } from "./toolargs.ts";
 import { type CatalogEntry, readCatalog, STALE_MS, type ToolInfo } from "./catalog.ts";
 import { closeClient, rpc, rpcIfRunning } from "./client.ts";
-import { loadServers, type ServerDef } from "./config.ts";
+import { loadServers, projectRoot, type ServerDef } from "./config.ts";
+import { OVERRIDES_FILE, setOverride } from "./overrides.ts";
 import { EXIT, CozError, cozError } from "./errors.ts";
 import {
   type CallResult,
@@ -27,6 +28,7 @@ import { DAEMON_LOG } from "./paths.ts";
 import { buildIndex, type Doc, parseQuery, search, skillDocs, toolDocs } from "./search.ts";
 import { discoverSkills, type Skill, skillFiles } from "./skills.ts";
 import { approve, revoke, trustState } from "./trust.ts";
+import { hasCredentials, usesOAuth } from "./oauth.ts";
 import { clip, firstSentence, sha, shellQuote } from "./util.ts";
 
 // ---------- io ----------
@@ -277,7 +279,20 @@ const cmdLs = async (ctx: Ctx): Promise<void> => {
   const w = idWidth(rows.map((r) => r.s.name));
   const render = (r: (typeof rows)[number]): string =>
     ndjson
-      ? JSON.stringify({ name: r.s.name, status: r.status, tools: r.tools, kind: r.s.kind, scope: r.s.scope, source: r.s.source, ...(r.error ? { error: r.error } : {}) })
+      ? JSON.stringify({
+          name: r.s.name,
+          status: r.status,
+          tools: r.tools,
+          kind: r.s.kind,
+          scope: r.s.scope,
+          source: r.s.source,
+          display: r.s.display,
+          enabled: r.s.enabled,
+          enabledBy: r.s.enabledBy,
+          auth: usesOAuth(r.s) ? (hasCredentials(r.s) ? "signed-in" : "signed-out") : "none",
+          ...(serverText(r.s, readCatalog(r.s.id)) ? { description: serverText(r.s, readCatalog(r.s.id)) } : {}),
+          ...(r.error ? { error: r.error } : {}),
+        })
       : `${r.s.name.padEnd(w)}  ${r.status.padEnd(9)} ${String(r.tools).padStart(4)} tools  ${r.s.scope.padEnd(7)} ${
           r.status === "auth" ? `→ coz auth login ${r.s.name}` : r.status === "untrusted" ? "→ coz trust (user)" : firstSentence(serverText(r.s, readCatalog(r.s.id)) ?? r.error ?? "", 70)
         }`;
@@ -565,7 +580,7 @@ const cmdRes = async (ctx: Ctx): Promise<void> => {
 
 const cmdAuth = async (ctx: Ctx): Promise<void> => {
   const [sub, name] = ctx.positional;
-  const { usesOAuth, hasCredentials, logout } = await import("./oauth.ts");
+  const { logout } = await import("./oauth.ts");
   if (sub === "status" || !sub) {
     const http = ctx.servers.filter((s) => s.kind === "http");
     for (const s of http) {
@@ -618,6 +633,32 @@ const cmdTrust = async (ctx: Ctx): Promise<void> => {
     return;
   }
   out(`trusted ${approve(pending).length} server(s)`);
+};
+
+// ----- enable / disable -----
+
+/**
+ * coz enable|disable <server> [--project]. Saved in coz's overrides file, never in the server's
+ * config (often shared with other MCP clients). An override equal to what the next layer down
+ * already says is cleared instead of written.
+ */
+const cmdToggle = (enabled: boolean) => async (ctx: Ctx): Promise<void> => {
+  const [name] = ctx.positional;
+  if (!name) throw cozError("USAGE", `coz ${enabled ? "enable" : "disable"} <server> [--project]`);
+  const s = ctx.servers.find((x) => x.name === name) ?? ctx.servers.find((x) => x.name.toLowerCase() === name.toLowerCase());
+  if (!s) throw cozError("NOT_FOUND", `unknown server "${name}"`, `servers: ${ctx.servers.map((x) => x.name).join(", ")}`);
+  const scope = ctx.opts.project ? "project" : "global";
+  const root = projectRoot(ctx.cwd);
+  // "Everywhere" also replaces this project's earlier choice; other projects keep theirs.
+  if (scope === "global") setOverride("project", root, s.name, undefined);
+  // What would apply with this scope's choice removed? Only write a choice that changes it.
+  setOverride(scope, root, s.name, undefined);
+  const below = loadServers(ctx.cwd, ctx.env).servers.find((x) => x.name === s.name)!;
+  if (below.enabled !== enabled) setOverride(scope, root, s.name, enabled);
+  const after = loadServers(ctx.cwd, ctx.env).servers.find((x) => x.name === s.name)!;
+  if (!after.enabled) await rpcIfRunning("disconnect", { id: s.id });
+  const where = scope === "project" ? `in ${root}` : "everywhere";
+  out(`${s.name}: ${after.enabled ? "enabled" : "disabled"} ${where} (${OVERRIDES_FILE})`);
 };
 
 // ----- skills -----
@@ -720,6 +761,7 @@ use
   coz res ls|templates <server>  resources;  coz res read <server> <uri>
   coz skill ls | show <name> [--offset n] | info <name> | path <name>
 admin
+  coz enable|disable <server> [--project]  (saved in coz's own overrides, not the server's config)
   coz auth login|logout <server> · coz auth status · coz trust (user only) · coz refresh [server…] · coz daemon status|stop|restart|log
 paging: --limit n · --cursor c · --all (no paging) · --max-bytes n · --ndjson/--json for pipes · -C <dir>
 exit: 0 ok · 1 tool error · 2 usage/not found · 3 sign-in or trust needed · 4 connection/timeout`;
@@ -733,6 +775,8 @@ const COMMANDS: Record<string, (ctx: Ctx) => Promise<void>> = {
   res: cmdRes,
   auth: cmdAuth,
   trust: cmdTrust,
+  enable: cmdToggle(true),
+  disable: cmdToggle(false),
   skill: cmdSkill,
   skills: cmdSkill,
   refresh: cmdRefresh,

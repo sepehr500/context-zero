@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
@@ -16,6 +16,7 @@ const cozHome = join(tmp, "coz");
 const project = join(home, "proj");
 
 const env_ = (): NodeJS.ProcessEnv => env();
+const cozConfigDir = (): string => join(cozHome, "config");
 const env = (): NodeJS.ProcessEnv => {
   const e: NodeJS.ProcessEnv = { ...process.env, HOME: home, COZ_HOME: cozHome, COZ_DAEMON_IDLE_MS: "60000" };
   for (const k of ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "PI_CODING_AGENT_DIR"]) delete e[k];
@@ -222,4 +223,30 @@ test("call ergonomics: implicit call, positionals, flags, --help, @file, @-, rep
   assert.equal(JSON.parse(coz(["fx.list_items", "--limit", "2"]).out).items.length, 2);
   assert.match(coz(["fx.echo", "--text", "-"], { input: '{"text":"hi"}' }).out, /^hi$/m, "--text stays coz's flag for a string param");
   assert.equal(coz(["fx.find_items", "x", "-", "query=@-"], { input: "{}" }).code, 2, "stdin used twice");
+});
+
+test("enable/disable: coz-owned overrides, project beats global, config files untouched", () => {
+  const before = readFileSync(join(cozConfigDir(), "servers.json"), "utf8");
+  const state = (): { status: string; enabledBy: string } =>
+    coz(["ls", "--offline", "--ndjson", "--all"])
+      .out.trim()
+      .split("\n")
+      .map((l: string) => JSON.parse(l))
+      .find((r: { name: string }) => r.name === "fx");
+  assert.match(coz(["disable", "fx"]).out, /fx: disabled everywhere/);
+  assert.equal(state().status, "disabled");
+  assert.equal(state().enabledBy, "global");
+  assert.equal(coz(["fx.add", "1", "2"]).code, 2, "calls to a disabled server fail");
+  assert.match(coz(["enable", "fx", "--project"]).out, /fx: enabled in /);
+  assert.equal(state().enabledBy, "project");
+  assert.equal(coz(["fx.add", "1", "2"]).out.trim(), '{"sum":3}');
+  // `enable` everywhere clears both layers back to the config's own value
+  coz(["enable", "fx"]);
+  assert.equal(state().enabledBy, "config");
+  // disabled-in-config server: enabling writes an explicit override
+  assert.match(coz(["enable", "secret"]).out, /secret: enabled everywhere/);
+  coz(["disable", "secret"]);
+  assert.equal(readFileSync(join(cozConfigDir(), "servers.json"), "utf8"), before, "server config file never rewritten");
+  const o = JSON.parse(readFileSync(join(cozConfigDir(), "overrides.json"), "utf8"));
+  assert.deepEqual(o, { global: {}, projects: {} });
 });

@@ -93,6 +93,9 @@ coz reads existing MCP configs in the standard `mcpServers` format. Later entrie
 | global | `~/.config/mcp/mcp.json`, `~/.pi/agent/mcp-adapter.json`, `~/.pi/agent/mcp.json`, `~/.config/coz/servers.json` |
 | project (git root → cwd) | `.mcp.json`, `.pi/mcp.json` |
 
+- **Enable and disable** with `coz enable|disable <server> [--project]`. These choices are saved in
+  `~/.config/coz/overrides.json`, never in the server's own config, which other MCP clients may share.
+  A project choice beats a global one.
 - **Project servers need trust.** Run `coz trust` at a terminal, or `/coz trust` in Pi. Trust is bound
   to a hash of the definition, so editing a definition revokes it.
 - **HTTP servers use OAuth.** Run `coz auth login <server>`. Tokens are stored in
@@ -132,7 +135,14 @@ Add the repo's `pi` directory to `extensions` in `~/.pi/agent/settings.json`, an
   files in coz's private output directory are attached, at most 4 per result.
 - **Confirmation.** It asks before `coz call` runs a tool that declares `destructiveHint`
   (`COZ_CONFIRM=off` turns this off).
-- **`/coz` command:** `status`, `login <server>`, `logout <server>`, `trust`, `restart`.
+- **`/coz` panel:** a server manager like Pi's `/mcp`. Servers that need attention come first. For each server you can:
+  - sign in (opens the browser; esc cancels) or sign out
+  - trust a project server
+  - reconnect
+  - browse its tools and their details
+  - enable or disable it everywhere or only in this project
+
+  Outside the TUI, `/coz status|login|logout|trust|restart` do the same jobs as plain commands.
 
 ## Development
 

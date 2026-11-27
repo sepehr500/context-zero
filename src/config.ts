@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { readOverrides } from "./overrides.ts";
 import { CONFIG_DIR, HOME } from "./paths.ts";
 import { readJson, sha, stableJson } from "./util.ts";
 
@@ -24,6 +25,8 @@ export type ServerDef = {
   timeoutMs: number;
   description?: string;
   enabled: boolean;
+  /** Where `enabled` comes from: the server's config file, or a coz override (global or this project). */
+  enabledBy: "config" | "global" | "project";
   scope: "global" | "project";
   source: string;
   /** Hash of the raw definition + its file. Trust approvals bind to this, so env changes don't revoke trust. */
@@ -61,6 +64,9 @@ export const projectDirs = (cwd: string): string[] => {
     dir = parent;
   }
 };
+
+/** The project a directory belongs to: its git root, or the directory itself outside a repo. */
+export const projectRoot = (cwd: string): string => projectDirs(cwd)[0];
 
 export const projectSources = (cwd: string): string[] =>
   projectDirs(cwd).flatMap((d) => [join(d, ".mcp.json"), join(d, ".pi/mcp.json")]);
@@ -120,6 +126,7 @@ const parseServer = (name: string, raw: RawServer, source: string, scope: Server
     timeoutMs: typeof raw.timeout === "number" ? raw.timeout * 1000 : 60_000,
     description: typeof raw.description === "string" ? raw.description : undefined,
     enabled: raw.enabled !== false,
+    enabledBy: "config",
     scope,
     source,
     trustKey: sha(stableJson({ source, name, raw })),
@@ -168,5 +175,11 @@ export const loadServers = (cwd: string, env: Env = process.env): LoadedConfig =
       if (def) byName.set(name, def);
     }
   }
-  return { servers: [...byName.values()].sort((a, b) => a.name.localeCompare(b.name)), warnings };
+  const o = readOverrides();
+  const project = o.projects[projectRoot(cwd)] ?? {};
+  const withChoices = [...byName.values()].map((s): ServerDef => {
+    const choice = project[s.name] ? { ...project[s.name], by: "project" as const } : o.global[s.name] ? { ...o.global[s.name], by: "global" as const } : undefined;
+    return choice ? { ...s, enabled: choice.enabled, enabledBy: choice.by } : s;
+  });
+  return { servers: withChoices.sort((a, b) => a.name.localeCompare(b.name)), warnings };
 };

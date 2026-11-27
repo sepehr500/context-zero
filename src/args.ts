@@ -14,6 +14,7 @@ export type Opts = {
   revoke: boolean;
   offline: boolean;
   loose: boolean;
+  project: boolean;
   limit?: number;
   offset?: number;
   cursor?: string;
@@ -43,6 +44,7 @@ const BOOL: Record<string, keyof Opts> = {
   "--revoke": "revoke",
   "--offline": "offline",
   "--loose": "loose",
+  "--project": "project",
 };
 
 const VALUE: Record<string, [keyof Opts, "int" | "str"]> = {
@@ -90,6 +92,7 @@ export const parseArgv = (argv: string[], mode: ParseMode = "default"): Parsed =
     revoke: false,
     offline: false,
     loose: false,
+    project: false,
   };
   const positional: string[] = [];
   const consumed: Parsed["consumed"] = [];
