@@ -1,0 +1,12 @@
+{
+  "name": "context-zero",
+  "owner": { "name": "Sepehr Sobhani", "url": "https://github.com/sepehr500" },
+  "metadata": { "description": "Context Zero: every MCP server and agent skill behind one CLI, coz." },
+  "plugins": [
+    {
+      "name": "context-zero",
+      "source": "./claude",
+      "description": "Puts coz on PATH, adds its short instructions at session start, asks before destructive coz calls, and trims oversized coz output."
+    }
+  ]
+}

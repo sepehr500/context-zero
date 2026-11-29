@@ -7,9 +7,9 @@ type TrustFile = { approvals: Approval[] };
 
 const load = (): TrustFile => readJson<TrustFile>(TRUST_FILE) ?? { approvals: [] };
 
-/** Global servers are the user's own config; project servers can run arbitrary commands and need approval. */
+/** Global and local servers are the user's own config; project servers can run arbitrary commands and need approval. */
 export const isTrusted = (s: ServerDef, file: TrustFile = load()): boolean =>
-  s.scope === "global" || file.approvals.some((a) => a.trustKey === s.trustKey);
+  s.scope !== "project" || file.approvals.some((a) => a.trustKey === s.trustKey);
 
 export const trustState = (): ((s: ServerDef) => boolean) => {
   const file = load();

@@ -8,21 +8,9 @@ import { spawn } from "node:child_process";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getSelectListTheme, keyHint } from "@earendil-works/pi-coding-agent";
 import { Container, type SelectItem, SelectList, Spacer, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { parseNdjson, type ServerRow } from "../src/harness.ts";
 
-export type ServerRow = {
-  name: string;
-  status: string; // ok | auth | error | untrusted | disabled | unknown
-  tools: number;
-  kind: "stdio" | "http";
-  scope: "global" | "project";
-  source: string;
-  display?: string;
-  description?: string;
-  auth?: "signed-in" | "signed-out" | "none";
-  enabled?: boolean;
-  enabledBy?: "config" | "global" | "project";
-  error?: string;
-};
+export type { ServerRow };
 
 type ToolRow = { id: string; name: string; flag: string; summary: string };
 type Exec = { stdout: string; stderr: string; code: number };
@@ -188,18 +176,6 @@ class PanelView {
 }
 
 // ---------- model ----------
-
-const parseNdjson = <T>(s: string): T[] =>
-  s
-    .split("\n")
-    .filter((l) => l.trim())
-    .flatMap((l) => {
-      try {
-        return [JSON.parse(l) as T];
-      } catch {
-        return [];
-      }
-    });
 
 const RANK: Record<string, number> = { auth: 0, untrusted: 1, error: 2, unknown: 3, pending: 3, ok: 4, disabled: 5 };
 

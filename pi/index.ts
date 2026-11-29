@@ -6,103 +6,48 @@
  *   - resources_discover: register skills Pi doesn't find natively (~/.claude, ~/.codex, …) so /skill:name works.
  *   - tool_result (bash): context guard — oversized output from top-level `coz` commands is trimmed to head/tail
  *     with the full text saved to a file. Codemode's nested bash calls are left whole; the script filters them.
- *   - tool_call (bash): confirm `coz call` of tools that declare destructiveHint.
+ *   - tool_call (bash): confirm `coz call` (or implicit `coz server.tool`) of tools that declare destructiveHint.
+ *   - agent_start + before_provider_request: warn once if another extension dropped the <coz> section.
  *   - /coz: status, login, logout, trust, restart.
  */
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, extname, join, resolve, sep } from "node:path";
+import { existsSync } from "node:fs";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { loadServers, projectRoot } from "../src/config.ts";
-import { ensurePrivateDir, OUT_DIR } from "../src/paths.ts";
+import {
+  clipCommand,
+  cozCallIds,
+  cozSection,
+  destructiveCheck,
+  dropWatch,
+  flaggedCalls,
+  guard,
+  imageBlocks,
+  needsGuard,
+  parseNdjson,
+  prependPath,
+  runsCoz,
+  saveFull,
+  type ServerRow,
+} from "../src/harness.ts";
 import { approve, trustState } from "../src/trust.ts";
-import { type ServerRow, showPanel } from "./panel.ts";
+import { showPanel } from "./panel.ts";
 
 const BIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../bin");
 const BUNDLED_COZ = join(BIN_DIR, "coz");
 const COZ = process.env.COZ_BIN || (existsSync(BUNDLED_COZ) ? BUNDLED_COZ : "coz");
-const GUARD_BYTES = Number(process.env.COZ_GUARD_BYTES ?? 10_000);
 const CONFIRM = (process.env.COZ_CONFIRM ?? "destructive") !== "off";
 
 const ensureBundledBinOnPath = (): void => {
-  if (process.env.COZ_BIN || !existsSync(BUNDLED_COZ)) return;
-  const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === "path") ?? "PATH";
-  const entries = (process.env[pathKey] ?? "").split(delimiter).filter(Boolean);
-  if (!entries.includes(BIN_DIR)) process.env[pathKey] = [BIN_DIR, ...entries].join(delimiter);
+  if (!process.env.COZ_BIN && existsSync(BUNDLED_COZ)) prependPath(process.env, BIN_DIR, delimiter);
 };
 
 type SkillRow = { name: string; dir: string; native: boolean };
 
-const lines = (s: string): string[] => s.split("\n").filter((l) => l.trim());
-const parseNdjson = <T>(s: string): T[] =>
-  lines(s).flatMap((l) => {
-    try {
-      return [JSON.parse(l) as T];
-    } catch {
-      return [];
-    }
-  });
-
-/** `coz` appearing as a command word (start, after a pipe/;/&&/subshell), not inside another word. */
-const COZ_CMD = /(^|[\s|;&(`]|\$\()coz\s/;
-const COZ_CALL = /(?:^|[\s|;&(`]|\$\()coz\s+call\s+['"]?([A-Za-z0-9_-]+\.[^\s'"|;&)]+)/g;
-
-const section = (servers: ServerRow[]): string => {
-  const names = servers.map((s) => (s.status === "ok" || s.status === "unknown" ? s.name : `${s.name} (${s.status})`));
-  return [
-    `coz is the gateway to MCP servers${names.length ? ` (${names.join(", ")})` : ""} and to skills. It is a Unix CLI: run it with bash.`,
-    "- Before saying a capability is missing, run `coz search <what you need>`. It ranks tools and skills together, a page at a time; the stderr footer prints the exact next-page command. `coz ls` lists servers.",
-    "- Inspect, then call: `coz <server.tool> --help`, then `coz <server.tool> <required…> --param value` (also `param=value`, `param:=<json>`, `param=@file` for file contents, `param=@-` for stdin, `--each` maps NDJSON lines). stdout is pure data, so chain with jq, xargs, or pipes. Images in results are attached for you to see.",
-    "- A `skill:<name>` hit is a set of instructions: load it with `coz skill show <name>` and follow it.",
-    "- Keep output small: use the tool's own limit/filter params and `| jq`. Calls can be slow or billed per request: to process a result in several steps, save it once (`coz … > /tmp/r.json`) and iterate on the file instead of calling again. Exit 3 means sign-in or trust is needed: relay the printed hint to the user.",
-    "- In codemode, call it through tools.bash; `coz call` prints only data on success, so `JSON.parse(r.output)` works.",
-  ].join("\n");
-};
-
-const saveFull = (text: string): string => {
-  const path = join(ensurePrivateDir(OUT_DIR), `bash-${createHash("sha256").update(text).digest("hex").slice(0, 12)}.txt`);
-  writeFileSync(path, text, { mode: 0o600 });
-  return path;
-};
-
-const guard = (text: string, path: string): string => {
-  const head = text.slice(0, Math.floor(GUARD_BYTES * 0.6));
-  const tail = text.slice(-Math.floor(GUARD_BYTES * 0.2));
-  const omitted = text.length - head.length - tail.length;
-  return `${head}\n…[coz guard: ${omitted} chars omitted; full output: ${path}. Narrow it with the tool's limit/filter params, pipe through jq/head, or read the file with offset/limit]…\n${tail}`;
-};
-
-const IMAGE_MIME: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
-const IMAGE_RE = /\[image: ([^\]\n]+)\]/g;
-const MAX_IMAGES = 4;
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-
-/** `[image: <path>]` markers that coz printed (files inside coz's private output dir only) → image blocks. */
-const attachImages = (text: string): { type: "image"; data: string; mimeType: string }[] => {
-  let root: string;
-  try {
-    root = realpathSync(OUT_DIR) + sep;
-  } catch {
-    return [];
-  }
-  const paths = [...new Set([...text.matchAll(IMAGE_RE)].map((m) => m[1].trim()))].slice(0, MAX_IMAGES);
-  return paths.flatMap((p) => {
-    try {
-      const real = realpathSync(p);
-      const mimeType = IMAGE_MIME[extname(real).toLowerCase()];
-      if (!real.startsWith(root) || !mimeType || statSync(real).size > MAX_IMAGE_BYTES) return [];
-      return [{ type: "image" as const, data: readFileSync(real).toString("base64"), mimeType }];
-    } catch {
-      return [];
-    }
-  });
-};
-
 export default function coz(pi: ExtensionAPI) {
   ensureBundledBinOnPath();
   let servers: ServerRow[] = [];
-  const destructive = new Map<string, boolean>();
 
   const run = (args: string[], cwd: string, timeout = 15_000) => pi.exec(COZ, args, { cwd, timeout });
 
@@ -112,6 +57,7 @@ export default function coz(pi: ExtensionAPI) {
   };
 
   pi.on("session_start", async (_e, ctx) => {
+    drops.reset();
     await refreshServers(ctx.cwd);
   });
 
@@ -125,48 +71,50 @@ export default function coz(pi: ExtensionAPI) {
   pi.on("before_agent_start", async (event) => {
     const o = event.systemPromptOptions;
     o.skills.length = 0; // skills are found through `coz search`; /skill:name still works
-    o.sections.coz = section(servers);
+    o.sections.coz = cozSection(servers, { images: "attached", codemode: true });
+  });
+
+  // ---- is the <coz> section still there once every extension has had its say? ----
+  // agent_start: after the whole before_agent_start chain, ctx.getSystemPrompt() is the prompt the run
+  // uses, so a forced/returned systemPrompt that dropped the section shows here. before_provider_request:
+  // the serialized request, for payload rewrites getSystemPrompt() can't see.
+  const drops = dropWatch(
+    "in before_agent_start, add to event.systemPromptOptions.sections or append to event.systemPrompt; returning a fresh systemPrompt or setting forceSystemPrompt replaces everything",
+  );
+  const warnIn = (ctx: ExtensionContext) => (m: string) => (ctx.hasUI ? ctx.ui.notify(m, "warning") : process.stderr.write(`${m}\n`));
+  pi.on("agent_start", async (_e, ctx) => drops.prompt(ctx.getSystemPrompt(), warnIn(ctx)));
+  pi.on("before_provider_request", (event, ctx) => {
+    drops.payload(event.payload, warnIn(ctx));
+    return undefined;
+  });
+  pi.on("after_provider_response", (_e, ctx) => {
+    drops.responded(warnIn(ctx));
   });
 
   // ---- context guard + image attachment ----
   pi.on("tool_result", async (event) => {
     if (event.toolName !== "bash" || event.parentToolCallId) return; // nested (codemode): script filters
     const command = String((event.input as { command?: string })?.command ?? "");
-    if (!COZ_CMD.test(command)) return;
+    if (!runsCoz(command)) return;
     const text = event.content.map((c) => (c.type === "text" ? c.text : "")).join("");
-    const images = attachImages(text);
-    if (Buffer.byteLength(text) <= GUARD_BYTES && !images.length) return;
+    const images = imageBlocks(text);
+    if (!needsGuard(text) && !images.length) return;
     const details = event.details as { fullOutputPath?: string } | undefined;
-    const guarded = Buffer.byteLength(text) <= GUARD_BYTES ? text : guard(text, details?.fullOutputPath ?? saveFull(text));
+    const guarded = needsGuard(text) ? guard(text, details?.fullOutputPath ?? saveFull(text)) : text;
     return { content: [{ type: "text" as const, text: guarded }, ...images] };
   });
 
   // ---- destructive-call confirmation ----
-  /** true = declares destructiveHint; undefined = couldn't tell (lookup failed for a reason other than "no such tool"). */
-  const isDestructive = async (id: string, cwd: string): Promise<boolean | undefined> => {
-    if (destructive.has(id)) return destructive.get(id);
-    const r = await run(["info", id, "--json", "--offline"], cwd, 5_000).catch(() => undefined);
-    if (r?.code === 2) return false; // unknown tool or usage error: the call itself will fail the same way
-    if (r?.code !== 0) return undefined;
-    let d: boolean | undefined;
-    try {
-      d = JSON.parse(r.stdout)?.annotations?.destructiveHint === true;
-    } catch {
-      d = undefined;
-    }
-    if (d !== undefined) destructive.set(id, d);
-    return d;
-  };
+  const isDestructive = destructiveCheck((id, cwd) => run(["info", id, "--json", "--offline"], cwd, 5_000));
 
   pi.on("tool_call", async (event, ctx) => {
     if (!CONFIRM || event.toolName !== "bash" || !ctx.hasUI) return;
     const command = String((event.input as { command?: string })?.command ?? "");
-    const ids = [...command.matchAll(COZ_CALL)].map((m) => m[1]);
+    const ids = cozCallIds(command);
     if (!ids.length) return;
-    const verdicts = await Promise.all(ids.map(async (id) => ({ id, d: await isDestructive(id, ctx.cwd) })));
-    const flagged = verdicts.filter((v) => v.d !== false).map((v) => (v.d ? v.id : `${v.id} (hints unknown)`));
+    const flagged = flaggedCalls(await Promise.all(ids.map(async (id) => ({ id, destructive: await isDestructive(id, ctx.cwd) }))));
     if (!flagged.length) return;
-    const ok = await ctx.ui.confirm(`Allow MCP call: ${flagged.join(", ")}?`, command.length > 400 ? `${command.slice(0, 400)}…` : command);
+    const ok = await ctx.ui.confirm(`Allow MCP call: ${flagged.join(", ")}?`, clipCommand(command));
     if (!ok) return { block: true, reason: `user declined destructive call to ${flagged.join(", ")}` };
   });
 

@@ -29,6 +29,7 @@ import { buildIndex, type Doc, parseQuery, search, skillDocs, toolDocs } from ".
 import { discoverSkills, type Skill, skillFiles } from "./skills.ts";
 import { approve, revoke, trustState } from "./trust.ts";
 import { hasCredentials, usesOAuth } from "./oauth.ts";
+import { HARNESSES, type Harness, runSetup, setupStatus } from "./setup.ts";
 import { clip, firstSentence, sha, shellQuote } from "./util.ts";
 
 // ---------- io ----------
@@ -741,6 +742,57 @@ const cmdDaemon = async (ctx: Ctx): Promise<void> => {
   throw cozError("USAGE", `unknown daemon subcommand "${sub}"`, "coz daemon status|start|stop|restart|log");
 };
 
+// ----- setup / hook -----
+
+/** coz setup omp|claude [--dry-run] [--undo] [--no-install] [--claude-config-dir <dir>]; bare `coz setup` shows what's applied. */
+const cmdSetup = async (ctx: Ctx): Promise<void> => {
+  const [h] = ctx.positional;
+  if (!h) {
+    for (const l of setupStatus()) out(l);
+    return;
+  }
+  if (!HARNESSES.includes(h as Harness)) throw cozError("USAGE", `unknown harness "${h}"`, `coz setup ${HARNESSES.join("|")} [--dry-run] [--undo]`);
+  let r: ReturnType<typeof runSetup>;
+  try {
+    r = runSetup(h as Harness, {
+      cwd: ctx.cwd,
+      env: ctx.env,
+      dryRun: ctx.opts.dryRun,
+      undo: ctx.opts.undo,
+      install: !ctx.opts.noInstall,
+      claudeConfigDir: ctx.opts.claudeConfigDir,
+    });
+  } catch (e) {
+    throw cozError("USAGE", e instanceof Error ? e.message : String(e));
+  }
+  for (const l of r.lines) out(l);
+  if (!r.ok) process.exitCode = EXIT.TOOL_ERROR;
+};
+
+/**
+ * coz hook claude <event>: Claude Code plugin hooks. JSON in on stdin, JSON out on stdout. Never fails
+ * the hook: on any error it prints nothing, which leaves Claude Code's own behavior in place.
+ */
+const runHook = async (argv: string[]): Promise<number> => {
+  const [harness, event] = argv;
+  const { claudeHooks } = await import("./hooks.ts");
+  const handler = harness === "claude" ? claudeHooks[event] : undefined;
+  if (!handler) {
+    note(`coz: unknown hook "${argv.join(" ")}" (hooks: ${Object.keys(claudeHooks).map((e) => `claude ${e}`).join(", ")})`);
+    return EXIT.USAGE;
+  }
+  try {
+    const chunks: Buffer[] = [];
+    if (!process.stdin.isTTY) for await (const c of process.stdin) chunks.push(c as Buffer);
+    const text = Buffer.concat(chunks).toString("utf8").trim();
+    const result = handler(text ? JSON.parse(text) : {});
+    if (result) out(JSON.stringify(result));
+  } catch (e) {
+    note(`coz hook ${argv.join(" ")}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return EXIT.OK;
+};
+
 const HELP = `coz — MCP servers and skills from one CLI. Output is paginated; footers (stderr) give the next command.
 
 discover
@@ -763,6 +815,8 @@ use
 admin
   coz enable|disable <server> [--project]  (saved in coz's own overrides, not the server's config)
   coz auth login|logout <server> · coz auth status · coz trust (user only) · coz refresh [server…] · coz daemon status|stop|restart|log
+  coz setup omp|claude [--dry-run] [--undo] [--no-install] [--claude-config-dir <dir>]
+                                 wire coz into a harness, turn off its own loading of the servers coz serves
 paging: --limit n · --cursor c · --all (no paging) · --max-bytes n · --ndjson/--json for pipes · -C <dir>
 exit: 0 ok · 1 tool error · 2 usage/not found · 3 sign-in or trust needed · 4 connection/timeout`;
 
@@ -781,6 +835,7 @@ const COMMANDS: Record<string, (ctx: Ctx) => Promise<void>> = {
   skills: cmdSkill,
   refresh: cmdRefresh,
   daemon: cmdDaemon,
+  setup: cmdSetup,
 };
 
 const main = async (): Promise<number> => {
@@ -792,6 +847,7 @@ const main = async (): Promise<number> => {
     out(HELP);
     return EXIT.OK;
   }
+  if (cmd === "hook") return runHook(rest);
   const fn = COMMANDS[cmd];
   try {
     if (!fn) throw cozError("USAGE", `unknown command "${cmd}"`, "coz help");

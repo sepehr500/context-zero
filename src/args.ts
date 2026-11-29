@@ -15,6 +15,9 @@ export type Opts = {
   offline: boolean;
   loose: boolean;
   project: boolean;
+  dryRun: boolean;
+  undo: boolean;
+  noInstall: boolean;
   limit?: number;
   offset?: number;
   cursor?: string;
@@ -27,6 +30,7 @@ export type Opts = {
   server?: string;
   regex?: string;
   lines?: number;
+  claudeConfigDir?: string;
 };
 
 const BOOL: Record<string, keyof Opts> = {
@@ -45,6 +49,9 @@ const BOOL: Record<string, keyof Opts> = {
   "--offline": "offline",
   "--loose": "loose",
   "--project": "project",
+  "--dry-run": "dryRun",
+  "--undo": "undo",
+  "--no-install": "noInstall",
 };
 
 const VALUE: Record<string, [keyof Opts, "int" | "str"]> = {
@@ -63,6 +70,7 @@ const VALUE: Record<string, [keyof Opts, "int" | "str"]> = {
   "--server": ["server", "str"],
   "--regex": ["regex", "str"],
   "--lines": ["lines", "int"],
+  "--claude-config-dir": ["claudeConfigDir", "str"],
 };
 
 export type Parsed = { positional: string[]; opts: Opts; consumed: { name: string; value?: string }[] };
@@ -93,6 +101,9 @@ export const parseArgv = (argv: string[], mode: ParseMode = "default"): Parsed =
     offline: false,
     loose: false,
     project: false,
+    dryRun: false,
+    undo: false,
+    noInstall: false,
   };
   const positional: string[] = [];
   const consumed: Parsed["consumed"] = [];
