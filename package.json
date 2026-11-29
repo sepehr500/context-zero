@@ -1,6 +1,6 @@
 {
   "name": "@sepehr500/context-zero",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Context Zero: every MCP server and agent skill behind one Unix CLI (coz), at near-zero context cost.",
   "type": "module",
   "bin": {
