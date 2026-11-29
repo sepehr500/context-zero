@@ -1,0 +1,28 @@
+{
+  "description": "Context Zero: coz instructions at session start, confirmation before destructive coz calls, context guard for coz output.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/coz", "args": ["hook", "claude", "session-start"], "timeout": 15 }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "if": "Bash(coz *)", "command": "${CLAUDE_PLUGIN_ROOT}/bin/coz", "args": ["hook", "claude", "pre-tool-use"], "timeout": 15 }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "if": "Bash(coz *)", "command": "${CLAUDE_PLUGIN_ROOT}/bin/coz", "args": ["hook", "claude", "post-tool-use"], "timeout": 15 }
+        ]
+      }
+    ]
+  }
+}

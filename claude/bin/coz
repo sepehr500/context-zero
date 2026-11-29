@@ -1,0 +1,22 @@
+#!/bin/sh
+# coz for Claude Code. Plugin bin/ directories are on the Bash tool's PATH, and the plugin's hooks run
+# this file too. It finds the real coz:
+#   1. $COZ_BIN
+#   2. the package this plugin ships in (a local marketplace or --plugin-dir loads the plugin in place,
+#      so the package's own bin/coz is two levels up)
+#   3. another coz on PATH (a plugin copied from a git marketplace: npm install -g @sepehr500/context-zero)
+if [ -n "$COZ_BIN" ]; then exec "$COZ_BIN" "$@"; fi
+self=$(readlink -f "$0")
+here=$(dirname "$self")
+pkg=$(dirname "$(dirname "$here")")
+if [ -f "$pkg/package.json" ] && [ -x "$pkg/bin/coz" ]; then exec "$pkg/bin/coz" "$@"; fi
+IFS=:
+for dir in $PATH; do
+  [ -n "$dir" ] || continue
+  cand="$dir/coz"
+  [ -x "$cand" ] || continue
+  [ "$(readlink -f "$cand")" = "$self" ] && continue
+  exec "$cand" "$@"
+done
+echo "coz: the coz CLI is not installed. Install it with: npm install -g @sepehr500/context-zero" >&2
+exit 127

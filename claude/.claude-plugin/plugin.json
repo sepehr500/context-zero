@@ -1,0 +1,10 @@
+{
+  "name": "context-zero",
+  "displayName": "Context Zero",
+  "description": "Every MCP server and agent skill behind one CLI, coz: no MCP tool declarations in context.",
+  "author": { "name": "Sepehr Sobhani", "url": "https://github.com/sepehr500" },
+  "homepage": "https://github.com/sepehr500/context-zero",
+  "repository": "https://github.com/sepehr500/context-zero",
+  "license": "MIT",
+  "keywords": ["mcp", "cli", "skills", "context"]
+}
