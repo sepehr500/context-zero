@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { projectDirs } from "./config.ts";
+import { claudeDir, ompAgentDir, projectDirs } from "./config.ts";
 import { CONFIG_DIR, HOME } from "./paths.ts";
 import { readJson } from "./util.ts";
 
@@ -35,9 +35,9 @@ export const skillRoots = (cwd: string, env: Record<string, string | undefined> 
   const global = (dirs: string[], native: boolean): Root[] => dirs.map((dir) => ({ dir, native, label: tilde(dir) }));
   const all = [
     ...project([".agents/skills", ".pi/skills"], true),
-    ...project([".claude/skills", ".codex/skills"], false),
+    ...project([".claude/skills", ".codex/skills", ".omp/skills"], false),
     ...global([join(agentDir, "skills"), join(HOME, ".agents/skills")], true),
-    ...global([join(HOME, ".claude/skills"), join(HOME, ".codex/skills"), ...extra], false),
+    ...global([join(claudeDir(env), "skills"), join(HOME, ".codex/skills"), join(ompAgentDir(env), "skills"), ...extra], false),
   ];
   const seen = new Set<string>();
   return all.filter((r) => {

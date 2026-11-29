@@ -19,7 +19,7 @@ const env_ = (): NodeJS.ProcessEnv => env();
 const cozConfigDir = (): string => join(cozHome, "config");
 const env = (): NodeJS.ProcessEnv => {
   const e: NodeJS.ProcessEnv = { ...process.env, HOME: home, COZ_HOME: cozHome, COZ_DAEMON_IDLE_MS: "60000" };
-  for (const k of ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "PI_CODING_AGENT_DIR"]) delete e[k];
+  for (const k of ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "PI_CODING_AGENT_DIR", "PI_CONFIG_DIR", "OMP_PROFILE", "CLAUDE_CONFIG_DIR"]) delete e[k];
   return e;
 };
 
