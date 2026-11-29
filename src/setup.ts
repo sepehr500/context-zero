@@ -5,21 +5,26 @@
  *   omp     install: `omp plugin link <this package>` (loads omp/index.ts)
  *           MCP off: names added to `disabledServers` in ~/.omp/agent/mcp.json (omp's cross-source denylist)
  *   claude  install: `claude plugin marketplace add <this package>` + `claude plugin install context-zero@context-zero`
- *           MCP off: `{ "serverName": … }` entries added to `deniedMcpServers` in ~/.claude/settings.json
+ *           MCP off: `{ "serverName": … }` entries added to `deniedMcpServers` in <Claude config dir>/settings.json
  *
- * Rules: server definitions are never edited or deleted, only name lists are appended to. Every file is
- * backed up before it changes. What setup added is recorded in ~/.config/coz/setup/<harness>.json, and
- * `--undo` removes exactly that (entries the user added themselves stay). Running it again only adds
- * what's missing.
- *
- * Planning is pure (`plan*`, `applyList`, `removeFromList`); `runSetup` does the I/O.
+ * Rules:
+ *   - Only servers where coz serves the same definition the harness would load are turned off
+ *     (setup-plan.ts); name or definition conflicts are left on and reported.
+ *   - Claude Code: the plugin install and the denylist go to one config directory, or nothing happens
+ *     (claude-env.ts).
+ *   - Server definitions are never edited or deleted, only name lists are appended to. Every file is
+ *     backed up before it changes. What setup did is recorded in ~/.config/coz/setup/<harness>.json, and
+ *     `--undo` reverses exactly that (entries and installs the user made themselves stay).
+ *   - Running it again only adds what's missing.
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { claudeDir, claudeJson, loadServers, ompAgentDir, servable } from "./config.ts";
-import { CONFIG_DIR } from "./paths.ts";
+import { claudeTarget, installedConfigDir, resolveOnPath } from "./claude-env.ts";
+import { claudeDir, ompAgentDir } from "./config.ts";
+import { CONFIG_DIR, HOME } from "./paths.ts";
+import { planDisable } from "./setup-plan.ts";
 import { readJson, shellQuote, writeFileAtomic, writeJson } from "./util.ts";
 
 type Env = Record<string, string | undefined>;
@@ -29,34 +34,8 @@ export const HARNESSES: Harness[] = ["omp", "claude"];
 /** The package this file ships in: src/setup.ts and dist/setup.js both sit one level down. */
 export const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE_NAME = "@sepehr500/context-zero";
-const PLUGIN_ID = "context-zero@context-zero";
+export const PLUGIN_ID = "context-zero@context-zero";
 const MARKETPLACE = "context-zero";
-
-// ---------- which servers to turn off in the harness ----------
-
-/**
- * Servers Claude Code keeps in ~/.claude.json (user scope plus each project's local scope) that coz can
- * serve: enabled, with a name and transport coz accepts. An SSE server, say, stays with Claude Code.
- */
-export const claudeJsonNames = (json: unknown): string[] => {
-  const o = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
-  const enabled = (servers: unknown): string[] =>
-    Object.entries(o(servers))
-      .filter(([name, raw]) => o(raw).enabled !== false && servable(name, raw))
-      .map(([name]) => name);
-  return [...enabled(o(json).mcpServers), ...Object.values(o(o(json).projects)).flatMap((p) => enabled(o(p).mcpServers))];
-};
-
-/**
- * The servers coz serves, so the harness should stop loading them itself: every enabled server coz
- * resolves from `cwd` (all global files, and this project's), plus Claude Code's servers for other
- * projects in ~/.claude.json, which coz serves when run there. Servers disabled in coz stay with the harness.
- */
-export const servedNames = (cwd: string, env: Env = process.env): string[] => {
-  const coz = loadServers(cwd, env).servers.filter((s) => s.enabled).map((s) => s.name);
-  const claude = claudeJsonNames(readJson<unknown>(claudeJson(env)));
-  return [...new Set([...coz, ...claude])].sort((a, b) => a.localeCompare(b));
-};
 
 // ---------- list edits (pure) ----------
 
@@ -126,28 +105,19 @@ const writeJsonFile = (path: string, f: JsonFile, data: Record<string, unknown>)
 
 type ListTarget = { file: string; key: string; kind: ListKind; what: string };
 type Command = { argv: string[]; why: string };
-type Install = {
-  /** Commands still needed to install coz in the harness ([] = already installed); undefined = its CLI isn't on PATH. */
-  pending: () => Command[] | undefined;
-  uninstall: Command[];
-};
+type Step = Command & { undo: Command };
 
 export const listTarget = (h: Harness, env: Env): ListTarget =>
   h === "omp"
     ? { file: join(ompAgentDir(env), "mcp.json"), key: "disabledServers", kind: "names", what: "omp's MCP denylist" }
     : { file: join(claudeDir(env), "settings.json"), key: "deniedMcpServers", kind: "serverName", what: "Claude Code's MCP denylist" };
 
-export type Runner = (argv: string[]) => { code: number; stdout: string; stderr: string };
+export type Runner = (argv: string[], env: Env) => { code: number; stdout: string; stderr: string };
 
-const which = (bin: string, env: Env): boolean =>
-  (env.PATH ?? "").split(delimiter).some((d) => d && existsSync(join(d, bin)));
-
-export const defaultRunner =
-  (env: Env): Runner =>
-  (argv) => {
-    const r = spawnSync(argv[0], argv.slice(1), { env: env as NodeJS.ProcessEnv, encoding: "utf8", timeout: 180_000 });
-    return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? (r.error ? String(r.error) : "") };
-  };
+export const defaultRunner: Runner = (argv, env) => {
+  const r = spawnSync(argv[0], argv.slice(1), { env: env as NodeJS.ProcessEnv, encoding: "utf8", timeout: 180_000 });
+  return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? (r.error ? String(r.error) : "") };
+};
 
 const jsonOut = <T>(s: string): T | undefined => {
   try {
@@ -157,33 +127,44 @@ const jsonOut = <T>(s: string): T | undefined => {
   }
 };
 
-export const installFor = (h: Harness, env: Env, run: Runner, root = PACKAGE_ROOT): Install => {
-  if (h === "omp")
-    return {
-      pending: () => {
-        if (!which("omp", env)) return undefined;
-        const list = jsonOut<{ npm?: { name: string }[] }>(run(["omp", "plugin", "list", "--json"]).stdout);
-        return list?.npm?.some((p) => p.name === PACKAGE_NAME) ? [] : [{ argv: ["omp", "plugin", "link", root], why: "load coz's omp extension from this package" }];
-      },
-      uninstall: [{ argv: ["omp", "plugin", "uninstall", PACKAGE_NAME], why: "remove coz's omp extension" }],
-    };
-  return {
-    pending: () => {
-      if (!which("claude", env)) return undefined;
-      const markets = jsonOut<{ name: string }[]>(run(["claude", "plugin", "marketplace", "list", "--json"]).stdout) ?? [];
-      const plugins = jsonOut<{ id: string }[]>(run(["claude", "plugin", "list", "--json"]).stdout) ?? [];
-      return [
-        ...(markets.some((m) => m.name === MARKETPLACE)
-          ? []
-          : [{ argv: ["claude", "plugin", "marketplace", "add", root], why: "register this package as a local plugin marketplace (the plugin loads in place)" }]),
-        ...(plugins.some((p) => p.id === PLUGIN_ID) ? [] : [{ argv: ["claude", "plugin", "install", PLUGIN_ID, "--scope", "user"], why: "install the context-zero plugin for every project" }]),
-      ];
-    },
-    uninstall: [
-      { argv: ["claude", "plugin", "uninstall", PLUGIN_ID, "--scope", "user"], why: "remove the context-zero plugin" },
-      { argv: ["claude", "plugin", "marketplace", "remove", MARKETPLACE], why: "remove the local marketplace" },
-    ],
-  };
+/** Install steps still needed ([] = already installed), each with its undo; undefined = the harness CLI isn't on PATH. */
+export const pendingInstall = (h: Harness, env: Env, run: Runner, root = PACKAGE_ROOT): Step[] | undefined => {
+  if (h === "omp") {
+    if (!resolveOnPath("omp", env)) return undefined;
+    const list = jsonOut<{ npm?: { name: string }[] }>(run(["omp", "plugin", "list", "--json"], env).stdout);
+    return list?.npm?.some((p) => p.name === PACKAGE_NAME)
+      ? []
+      : [
+          {
+            argv: ["omp", "plugin", "link", root],
+            why: "load coz's omp extension from this package",
+            undo: { argv: ["omp", "plugin", "uninstall", PACKAGE_NAME], why: "remove coz's omp extension" },
+          },
+        ];
+  }
+  if (!resolveOnPath("claude", env)) return undefined;
+  const markets = jsonOut<{ name: string }[]>(run(["claude", "plugin", "marketplace", "list", "--json"], env).stdout) ?? [];
+  const plugins = jsonOut<{ id: string }[]>(run(["claude", "plugin", "list", "--json"], env).stdout) ?? [];
+  return [
+    ...(markets.some((m) => m.name === MARKETPLACE)
+      ? []
+      : [
+          {
+            argv: ["claude", "plugin", "marketplace", "add", root],
+            why: "register this package as a local plugin marketplace (the plugin loads in place)",
+            undo: { argv: ["claude", "plugin", "marketplace", "remove", MARKETPLACE], why: "remove the local marketplace" },
+          },
+        ]),
+    ...(plugins.some((p) => p.id === PLUGIN_ID)
+      ? []
+      : [
+          {
+            argv: ["claude", "plugin", "install", PLUGIN_ID, "--scope", "user"],
+            why: "install the context-zero plugin for every project",
+            undo: { argv: ["claude", "plugin", "uninstall", PLUGIN_ID, "--scope", "user"], why: "remove the context-zero plugin" },
+          },
+        ]),
+  ];
 };
 
 /** The install commands for a harness, for printing when its CLI isn't on PATH. */
@@ -193,13 +174,15 @@ const manualInstall = (h: Harness, root: string): string[] =>
 // ---------- state ----------
 
 export type SetupState = {
-  v: 1;
+  v: 2;
   harness: Harness;
   updatedAt: string;
   /** Per file: the list key, entries setup added, and every backup it made. */
   edits: Record<string, { key: string; kind: ListKind; added: string[]; backups: string[]; createdKey?: boolean }>;
-  /** Install commands setup ran (their uninstall counterparts run on --undo). */
-  installed: boolean;
+  /** Undo commands for the install steps setup ran, in the order to run them. */
+  undo: Command[];
+  /** Claude Code: the CLAUDE_CONFIG_DIR setup acted under (null = Claude's default layout). */
+  claudeConfigDir?: string | null;
 };
 
 export const stateFile = (h: Harness): string => join(CONFIG_DIR, "setup", `${h}.json`);
@@ -207,31 +190,64 @@ export const readState = (h: Harness): SetupState | undefined => readJson<SetupS
 
 // ---------- run ----------
 
-export type SetupOptions = { cwd: string; env: Env; dryRun: boolean; undo: boolean; install: boolean; run?: Runner; root?: string };
+export type SetupOptions = {
+  cwd: string;
+  env: Env;
+  dryRun: boolean;
+  undo: boolean;
+  install: boolean;
+  /** Claude Code config dir to act on (`--claude-config-dir`). */
+  claudeConfigDir?: string;
+  run?: Runner;
+  root?: string;
+};
 export type SetupReport = { lines: string[]; ok: boolean };
 
 const fmt = (argv: string[]): string => argv.map(shellQuote).join(" ");
 
-const runCommands = (cmds: Command[], run: Runner, dryRun: boolean, out: string[]): boolean =>
-  cmds.every((c) => {
+/** Run commands in order until one fails; returns the ones that succeeded. */
+const runCommands = <C extends Command>(cmds: C[], run: Runner, env: Env, dryRun: boolean, out: string[]): { done: C[]; ok: boolean } => {
+  const done: C[] = [];
+  for (const c of cmds) {
     out.push(`${dryRun ? "would run" : "run"}: ${fmt(c.argv)}  (${c.why})`);
-    if (dryRun) return true;
-    const r = run(c.argv);
-    if (r.code !== 0) out.push(`  failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().split("\n").slice(-3).join(" / ")}`);
-    return r.code === 0;
-  });
+    if (dryRun) continue;
+    const r = run(c.argv, env);
+    if (r.code !== 0) {
+      out.push(`  failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().split("\n").slice(-3).join(" / ")}`);
+      return { done, ok: false };
+    }
+    done.push(c);
+  }
+  return { done, ok: true };
+};
+
+const rollback = (steps: Step[], run: Runner, env: Env, out: string[]): void => {
+  if (!steps.length) return;
+  out.push("rolling back:");
+  runCommands(steps.map((s) => s.undo).reverse(), run, env, false, out);
+};
+
+/** The environment and config dir a harness is acted on in, or why setup must refuse. */
+const harnessEnv = (h: Harness, o: SetupOptions, prev?: SetupState): { env: Env; refuse?: string } => {
+  if (h !== "claude") return { env: o.env };
+  // Undo and re-runs act where the first run did.
+  const flag = o.claudeConfigDir ?? (prev?.claudeConfigDir === undefined ? undefined : (prev.claudeConfigDir ?? join(HOME, ".claude")));
+  const t = claudeTarget(o.env, flag);
+  return { env: t.env, refuse: t.refuse };
+};
 
 const setup = (h: Harness, o: SetupOptions): SetupReport => {
   const out: string[] = [];
-  const run = o.run ?? defaultRunner(o.env);
+  const run = o.run ?? defaultRunner;
   const prev = readState(h);
-  let ok = true;
+  const { env, refuse } = harnessEnv(h, o, prev);
+  if (refuse) return { lines: [refuse], ok: false };
 
   // 1. Install through the harness's own package manager (first: it may write the same settings file).
   //    Without coz installed in the harness, turning its MCP loading off would just take tools away: stop.
-  let installed = prev?.installed ?? false;
+  let ran: Step[] = [];
   if (o.install) {
-    const pending = installFor(h, o.env, run, o.root).pending();
+    const pending = pendingInstall(h, env, run, o.root);
     if (pending === undefined)
       return {
         lines: [
@@ -243,20 +259,41 @@ const setup = (h: Harness, o: SetupOptions): SetupReport => {
       };
     if (!pending.length) out.push(`coz is already installed in ${h}`);
     else {
-      ok = runCommands(pending, run, o.dryRun, out);
-      if (!ok) return { lines: [...out, `installing into ${h} failed, so its MCP config was left alone`], ok };
-      if (!o.dryRun) installed = true;
+      const r = runCommands(pending, run, env, o.dryRun, out);
+      ran = r.done;
+      if (!r.ok) {
+        rollback(ran, run, env, out);
+        return { lines: [...out, `installing into ${h} failed, so its MCP config was left alone`], ok: false };
+      }
+    }
+    // 1b. Claude Code: did the plugin land in the config dir the denylist goes to?
+    if (h === "claude" && !o.dryRun) {
+      const actual = installedConfigDir(jsonOut(run(["claude", "plugin", "list", "--json"], env).stdout), PLUGIN_ID, env);
+      const expected = claudeDir(env);
+      if (actual && actual !== resolve(expected)) {
+        rollback(ran, run, env, out);
+        return {
+          lines: [
+            ...out,
+            `Claude Code installed the plugin under ${actual}, but setup was going to write the denylist to ${expected}/settings.json.`,
+            "Nothing was changed (the install was rolled back). If that is the directory Claude Code uses, rerun:",
+            `  coz setup claude --claude-config-dir ${shellQuote(actual)}`,
+          ],
+          ok: false,
+        };
+      }
+      if (!actual) out.push("note: couldn't confirm where Claude Code installed the plugin (claude plugin list --json gave no installPath)");
     }
   }
 
-  // 2. Turn off the harness's own loading of the servers coz serves.
-  const t = listTarget(h, o.env);
-  const names = servedNames(o.cwd, o.env);
+  // 2. Turn off the harness's own loading of the servers coz serves (same definition only).
+  const t = listTarget(h, env);
+  const { names, notes } = planDisable(h, o.cwd, env);
   const file = readJsonFile(t.file);
   const { list, added } = applyList(file.data[t.key], t.kind, names);
   const before = prev?.edits[t.file] ?? { key: t.key, kind: t.kind, added: [], backups: [], createdKey: !(t.key in file.data) };
   let rec = before;
-  if (!names.length) out.push("coz serves no MCP servers yet (coz ls): nothing to turn off");
+  if (!names.length) out.push("no server the harness loads is one coz serves (coz ls): nothing to turn off");
   else if (!added.length) out.push(`${t.file}: ${t.key} already lists all ${names.length} server(s) coz serves`);
   else if (o.dryRun) out.push(`would add to ${t.key} in ${t.file} (${t.what}): ${added.join(", ")}`);
   else {
@@ -266,13 +303,21 @@ const setup = (h: Harness, o: SetupOptions): SetupReport => {
     rec = { ...before, added: [...new Set([...before.added, ...added])], backups: b ? [...before.backups, b] : before.backups };
     out.push(`added to ${t.key} in ${t.file}: ${added.join(", ")}${b ? ` (backup: ${b})` : ""}`);
   }
+  out.push(...notes.map((n) => `warning: ${n}`));
 
-  if (!o.dryRun && (installed !== (prev?.installed ?? false) || rec !== before)) {
-    const state: SetupState = { v: 1, harness: h, updatedAt: new Date().toISOString(), edits: { ...prev?.edits, [t.file]: rec }, installed };
+  if (!o.dryRun && (ran.length || rec !== before)) {
+    const state: SetupState = {
+      v: 2,
+      harness: h,
+      updatedAt: new Date().toISOString(),
+      edits: { ...prev?.edits, [t.file]: rec },
+      undo: [...ran.map((s) => s.undo).reverse(), ...(prev?.undo ?? [])],
+      ...(h === "claude" ? { claudeConfigDir: env.CLAUDE_CONFIG_DIR ?? null } : {}),
+    };
     writeJson(stateFile(h), state, 0o600);
   }
   out.push(...nextSteps(h, o.dryRun));
-  return { lines: out, ok };
+  return { lines: out, ok: true };
 };
 
 const nextSteps = (h: Harness, dryRun: boolean): string[] =>
@@ -284,9 +329,10 @@ const nextSteps = (h: Harness, dryRun: boolean): string[] =>
 
 const undo = (h: Harness, o: SetupOptions): SetupReport => {
   const out: string[] = [];
-  const run = o.run ?? defaultRunner(o.env);
+  const run = o.run ?? defaultRunner;
   const state = readState(h);
   if (!state) return { lines: [`coz setup ${h} has not been applied (no ${stateFile(h)})`], ok: true };
+  const { env } = harnessEnv(h, o, state); // the recorded directory: no wrapper refusal on undo
   let ok = true;
   for (const [path, rec] of Object.entries(state.edits)) {
     if (!existsSync(path)) {
@@ -305,8 +351,8 @@ const undo = (h: Harness, o: SetupOptions): SetupReport => {
       out.push(`removed from ${rec.key} in ${path}: ${removed.join(", ")} (backup: ${b})`);
     }
   }
-  if (state.installed && o.install) ok = runCommands(installFor(h, o.env, run, o.root).uninstall, run, o.dryRun, out);
-  else if (state.installed) out.push(`left coz installed in ${h} (--no-install)`);
+  if (state.undo.length && o.install) ok = runCommands(state.undo, run, env, o.dryRun, out).ok;
+  else if (state.undo.length) out.push(`left coz installed in ${h} (--no-install)`);
   if (o.dryRun) out.push("dry run: nothing was changed");
   else if (ok) {
     rmSync(stateFile(h), { force: true });
@@ -318,10 +364,10 @@ const undo = (h: Harness, o: SetupOptions): SetupReport => {
 export const runSetup = (h: Harness, o: SetupOptions): SetupReport => (o.undo ? undo(h, o) : setup(h, o));
 
 /** `coz setup` without a harness: what's applied where. */
-export const setupStatus = (env: Env): string[] =>
+export const setupStatus = (): string[] =>
   HARNESSES.map((h) => {
     const s = readState(h);
     if (!s) return `${h}: not set up (coz setup ${h})`;
     const added = Object.entries(s.edits).map(([f, r]) => `${r.added.length} in ${f}#${r.key}`);
-    return `${h}: set up ${s.updatedAt}${s.installed ? " · installed" : ""} · ${added.join(", ") || "no list entries"}`;
+    return `${h}: set up ${s.updatedAt}${s.undo.length ? " · installed" : ""} · ${added.join(", ") || "no list entries"}`;
   });

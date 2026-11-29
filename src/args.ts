@@ -30,6 +30,7 @@ export type Opts = {
   server?: string;
   regex?: string;
   lines?: number;
+  claudeConfigDir?: string;
 };
 
 const BOOL: Record<string, keyof Opts> = {
@@ -69,6 +70,7 @@ const VALUE: Record<string, [keyof Opts, "int" | "str"]> = {
   "--server": ["server", "str"],
   "--regex": ["regex", "str"],
   "--lines": ["lines", "int"],
+  "--claude-config-dir": ["claudeConfigDir", "str"],
 };
 
 export type Parsed = { positional: string[]; opts: Opts; consumed: { name: string; value?: string }[] };

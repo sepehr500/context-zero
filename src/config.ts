@@ -213,15 +213,35 @@ const parseServer = (name: string, raw: RawServer, source: string, scope: Server
   return { def, warning: warnings[0] };
 };
 
-/** Would coz accept this definition (valid name, supported transport)? */
-export const servable = (name: string, raw: unknown): boolean =>
-  !!raw && typeof raw === "object" && !!parseServer(name, raw as RawServer, "-", "global", {}).def;
+/** Parse one raw definition the way coz would (undefined: coz can't serve it, with the reason). */
+export const parseDefinition = (name: string, raw: unknown, source: string, baseDir: string, env: Env): Parsed =>
+  raw && typeof raw === "object" ? parseServer(name, raw as RawServer, source, "global", env, baseDir) : { warning: `${source}: server "${name}" is not an object` };
+
+const normalUrl = (u: string): string => {
+  try {
+    const x = new URL(u);
+    return `${x.protocol}//${x.host}${x.pathname.replace(/\/+$/, "")}${x.search}`;
+  } catch {
+    return u;
+  }
+};
+
+/**
+ * What a server *is*, for deciding whether two configs describe the same one: its transport and
+ * endpoint (URL, or command line). Headers, env and descriptions don't change the identity.
+ */
+export const serverIdentity = (d: Pick<ServerDef, "kind" | "url" | "command" | "args">): string =>
+  d.kind === "http" ? `http ${normalUrl(d.url ?? "")}` : `stdio ${[d.command ?? "", ...d.args].join("\u0000")}`;
 
 export type LoadedConfig = { servers: ServerDef[]; warnings: string[] };
 
-/** Resolve the effective server set for a working directory. Later sources override earlier ones by name. */
-export const loadServers = (cwd: string, env: Env = process.env): LoadedConfig => {
-  const sources = [...globalSourceList(env), ...projectSourceList(cwd, env)];
+/**
+ * Resolve the effective server set for a working directory. Later sources override earlier ones by name.
+ * `{ project: false }`: the user's global files only, as seen outside any project.
+ */
+export const loadServers = (cwd: string, env: Env = process.env, opts: { project?: boolean } = {}): LoadedConfig => {
+  const withProject = opts.project !== false;
+  const sources = [...globalSourceList(env), ...(withProject ? projectSourceList(cwd, env) : [])];
   const warnings: string[] = [];
   const byName = new Map<string, ServerDef>();
   // ~/.claude.json backs several sources (user scope plus one local scope per directory): parse it once.
@@ -261,7 +281,7 @@ export const loadServers = (cwd: string, env: Env = process.env): LoadedConfig =
     }
   }
   const o = readOverrides();
-  const project = o.projects[projectRoot(cwd)] ?? {};
+  const project = withProject ? (o.projects[projectRoot(cwd)] ?? {}) : {};
   const withChoices = [...byName.values()].map((s): ServerDef => {
     const choice = project[s.name] ? { ...project[s.name], by: "project" as const } : o.global[s.name] ? { ...o.global[s.name], by: "global" as const } : undefined;
     return choice ? { ...s, enabled: choice.enabled, enabledBy: choice.by } : s;

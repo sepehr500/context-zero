@@ -744,17 +744,24 @@ const cmdDaemon = async (ctx: Ctx): Promise<void> => {
 
 // ----- setup / hook -----
 
-/** coz setup omp|claude [--dry-run] [--undo] [--no-install]; bare `coz setup` shows what's applied. */
+/** coz setup omp|claude [--dry-run] [--undo] [--no-install] [--claude-config-dir <dir>]; bare `coz setup` shows what's applied. */
 const cmdSetup = async (ctx: Ctx): Promise<void> => {
   const [h] = ctx.positional;
   if (!h) {
-    for (const l of setupStatus(ctx.env)) out(l);
+    for (const l of setupStatus()) out(l);
     return;
   }
   if (!HARNESSES.includes(h as Harness)) throw cozError("USAGE", `unknown harness "${h}"`, `coz setup ${HARNESSES.join("|")} [--dry-run] [--undo]`);
   let r: ReturnType<typeof runSetup>;
   try {
-    r = runSetup(h as Harness, { cwd: ctx.cwd, env: ctx.env, dryRun: ctx.opts.dryRun, undo: ctx.opts.undo, install: !ctx.opts.noInstall });
+    r = runSetup(h as Harness, {
+      cwd: ctx.cwd,
+      env: ctx.env,
+      dryRun: ctx.opts.dryRun,
+      undo: ctx.opts.undo,
+      install: !ctx.opts.noInstall,
+      claudeConfigDir: ctx.opts.claudeConfigDir,
+    });
   } catch (e) {
     throw cozError("USAGE", e instanceof Error ? e.message : String(e));
   }
@@ -808,7 +815,8 @@ use
 admin
   coz enable|disable <server> [--project]  (saved in coz's own overrides, not the server's config)
   coz auth login|logout <server> · coz auth status · coz trust (user only) · coz refresh [server…] · coz daemon status|stop|restart|log
-  coz setup omp|claude [--dry-run] [--undo] [--no-install]   wire coz into a harness, turn off its own MCP loading
+  coz setup omp|claude [--dry-run] [--undo] [--no-install] [--claude-config-dir <dir>]
+                                 wire coz into a harness, turn off its own loading of the servers coz serves
 paging: --limit n · --cursor c · --all (no paging) · --max-bytes n · --ndjson/--json for pipes · -C <dir>
 exit: 0 ok · 1 tool error · 2 usage/not found · 3 sign-in or trust needed · 4 connection/timeout`;
 
