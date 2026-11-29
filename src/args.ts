@@ -15,6 +15,9 @@ export type Opts = {
   offline: boolean;
   loose: boolean;
   project: boolean;
+  dryRun: boolean;
+  undo: boolean;
+  noInstall: boolean;
   limit?: number;
   offset?: number;
   cursor?: string;
@@ -45,6 +48,9 @@ const BOOL: Record<string, keyof Opts> = {
   "--offline": "offline",
   "--loose": "loose",
   "--project": "project",
+  "--dry-run": "dryRun",
+  "--undo": "undo",
+  "--no-install": "noInstall",
 };
 
 const VALUE: Record<string, [keyof Opts, "int" | "str"]> = {
@@ -93,6 +99,9 @@ export const parseArgv = (argv: string[], mode: ParseMode = "default"): Parsed =
     offline: false,
     loose: false,
     project: false,
+    dryRun: false,
+    undo: false,
+    noInstall: false,
   };
   const positional: string[] = [];
   const consumed: Parsed["consumed"] = [];
