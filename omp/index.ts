@@ -11,8 +11,8 @@
  *   - omp never fires `resources_discover`, and discovers ~/.claude, ~/.codex and ~/.agents skills itself,
  *     so there is nothing to register: `/skill:name` keeps working.
  *
- * Shared with Pi (src/harness.ts): the prompt section, context guard, image attachment, and the
- * destructive-call confirmation.
+ * Shared with Pi (src/harness.ts): the prompt section, context guard, image attachment, the
+ * destructive-call confirmation, and the warning when another extension drops the <coz> section.
  */
 import { existsSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -23,6 +23,7 @@ import {
   cozCallIds,
   cozSection,
   destructiveCheck,
+  dropWatch,
   flaggedCalls,
   guard,
   imageBlocks,
@@ -32,6 +33,7 @@ import {
   runsCoz,
   saveFull,
   type ServerRow,
+  wrapSection,
 } from "../src/harness.ts";
 import { approve, trustState } from "../src/trust.ts";
 
@@ -44,7 +46,14 @@ type UI = {
   confirm(title: string, message: string): Promise<boolean>;
   notify(message: string, type?: "info" | "warning" | "error"): void;
 };
-export type OmpContext = { cwd: string; hasUI: boolean; mode: "tui" | "rpc" | "json" | "print"; ui: UI };
+export type OmpContext = {
+  cwd: string;
+  hasUI: boolean;
+  mode: "tui" | "rpc" | "json" | "print";
+  ui: UI;
+  /** The effective system prompt (after before_agent_start overrides). */
+  getSystemPrompt?(): string[];
+};
 type ToolEvent = { toolName: string; parentToolCallId?: string; input: Record<string, unknown> };
 type Settings = unknown;
 type ToolInfo = { name: string; mcpServerName?: string };
@@ -54,6 +63,9 @@ export type OmpAPI = {
   on(event: "before_agent_start", h: (e: { systemPrompt: string[]; reason?: string }, ctx: OmpContext) => unknown): void;
   on(event: "tool_result", h: (e: ToolEvent & { content: Content[]; details?: unknown; isError: boolean }, ctx: OmpContext) => unknown): void;
   on(event: "tool_call", h: (e: ToolEvent, ctx: OmpContext) => unknown): void;
+  on(event: "agent_start", h: (e: unknown, ctx: OmpContext) => unknown): void;
+  on(event: "before_provider_request", h: (e: { payload: unknown }, ctx: OmpContext) => unknown): void;
+  on(event: "after_provider_response", h: (e: unknown, ctx: OmpContext) => unknown): void;
   exec(command: string, args: string[], options?: { cwd?: string; timeout?: number }): Promise<Exec>;
   registerCommand(
     name: string,
@@ -128,6 +140,7 @@ export default async function coz(pi: OmpAPI): Promise<void> {
   };
 
   pi.on("session_start", async (_e, ctx) => {
+    drops.reset();
     await refreshServers(ctx.cwd);
   });
 
@@ -139,7 +152,25 @@ export default async function coz(pi: OmpAPI): Promise<void> {
         ctx.ui.notify(`omp is also loading MCP servers that coz serves (${dup.join(", ")}). Run \`coz setup omp\` to stop the double loading.`, "warning");
       }
     }
-    return { systemPrompt: withSection(event.systemPrompt, cozSection(servers, { images: "attached" })) };
+    return { systemPrompt: withSection(event.systemPrompt, wrapSection(cozSection(servers, { images: "attached" }))) };
+  });
+
+  // ---- is the <coz> section still there once every extension has had its say? ----
+  // omp applies the final before_agent_start override to the agent before the loop starts, so
+  // ctx.getSystemPrompt() at agent_start is what the run sends; before_provider_request shows payload rewrites.
+  const drops = dropWatch(
+    "in before_agent_start, return a systemPrompt that keeps the blocks of event.systemPrompt; an extension loaded after coz that returns fresh blocks replaces coz's",
+  );
+  const warnIn = (ctx: OmpContext) => (m: string) => (ctx.hasUI ? ctx.ui.notify(m, "warning") : process.stderr.write(`${m}\n`));
+  pi.on("agent_start", async (_e, ctx) => {
+    if (ctx.getSystemPrompt) drops.prompt(ctx.getSystemPrompt(), warnIn(ctx));
+  });
+  pi.on("before_provider_request", async (event, ctx) => {
+    drops.payload(event.payload, warnIn(ctx));
+    return undefined;
+  });
+  pi.on("after_provider_response", (_e, ctx) => {
+    drops.responded(warnIn(ctx));
   });
 
   // ---- context guard + image attachment ----

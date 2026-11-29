@@ -12,7 +12,7 @@
  */
 import { readCatalog } from "./catalog.ts";
 import { loadServers, type ServerDef } from "./config.ts";
-import { clipCommand, cozCallIds, cozSection, flaggedCalls, guard, imageFiles, needsGuard, runsCoz, saveFull, type ServerRow } from "./harness.ts";
+import { clipCommand, cozCallIds, cozSection, flaggedCalls, guard, imageFiles, needsGuard, runsCoz, saveFull, type ServerRow, wrapSection } from "./harness.ts";
 import { trustState } from "./trust.ts";
 
 type Env = Record<string, string | undefined>;
@@ -43,7 +43,7 @@ export const serverStatuses = (cwd: string, env: Env = process.env): Pick<Server
 export const sessionStart = (input: HookInput, env: Env = process.env): HookOutput => ({
   hookSpecificOutput: {
     hookEventName: "SessionStart",
-    additionalContext: `<coz>\n${cozSection(serverStatuses(input.cwd ?? process.cwd(), env), { images: { tool: "the Read tool" } })}\n</coz>`,
+    additionalContext: wrapSection(cozSection(serverStatuses(input.cwd ?? process.cwd(), env), { images: { tool: "the Read tool" } })),
   },
 });
 

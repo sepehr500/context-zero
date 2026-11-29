@@ -109,6 +109,120 @@ export const cozSection = (servers: Pick<ServerRow, "name" | "status">[], opts: 
   ].join("\n");
 };
 
+// ---------- is the <coz> section still in the prompt? ----------
+
+/** pi wraps the section as <coz>…</coz> (sections.coz); omp and Claude Code get the same tags from us. */
+export const COZ_MARKER = "<coz>";
+
+export const wrapSection = (section: string): string => `${COZ_MARKER}\n${section}\n</coz>`;
+
+export const promptHasCoz = (prompt: string | string[] | undefined): boolean =>
+  (Array.isArray(prompt) ? prompt.join("\n") : (prompt ?? "")).includes(COZ_MARKER);
+
+const asObj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+const asArr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const textOf = (c: unknown): string =>
+  typeof c === "string" ? c : asArr(c).map((x) => (typeof x === "string" ? x : String(asObj(x).text ?? ""))).join("\n");
+
+/**
+ * System-prompt text of a provider request payload, for the shapes the common APIs use: Anthropic
+ * `system`, OpenAI Responses `instructions`, Google `systemInstruction`, and system/developer messages
+ * in `messages` or `input`. Undefined when the payload carries none (some transports send only what's
+ * new since the previous request).
+ */
+export const payloadSystemText = (payload: unknown): string | undefined => {
+  const p = asObj(payload);
+  const parts = [
+    ...(p.system !== undefined ? [textOf(p.system)] : []),
+    ...(typeof p.instructions === "string" ? [p.instructions] : []),
+    ...(p.systemInstruction !== undefined ? [textOf(asObj(p.systemInstruction).parts)] : []),
+    ...[...asArr(p.messages), ...asArr(p.input)]
+      .map(asObj)
+      .filter((m) => m.role === "system" || m.role === "developer")
+      .map((m) => textOf(m.content)),
+  ].filter((t) => t.trim());
+  return parts.length ? parts.join("\n") : undefined;
+};
+
+/** Tool names a payload declares (OpenAI chat/Responses, Anthropic, Google shapes). */
+export const payloadToolNames = (payload: unknown): string[] =>
+  asArr(asObj(payload).tools).flatMap((t) => {
+    const o = asObj(t);
+    const fn = asObj(o.function);
+    const decl = asArr(o.functionDeclarations).map((d) => String(asObj(d).name ?? ""));
+    return [String(fn.name ?? o.name ?? ""), ...decl].filter(Boolean);
+  });
+
+/**
+ * Did coz's section survive to the request? "unknown" unless the payload is an agent turn (declares a
+ * bash tool) that carries a system prompt: title generation, side requests and continuation transports
+ * are skipped. coz's text anywhere in the payload counts, so a section delivered as a mid-conversation
+ * patch is fine.
+ */
+export const payloadKeepsCoz = (payload: unknown): "yes" | "no" | "unknown" => {
+  if (!payloadToolNames(payload).some((n) => n.toLowerCase() === "bash")) return "unknown";
+  if (payloadSystemText(payload) === undefined) return "unknown";
+  return JSON.stringify(payload).includes(COZ_MARKER) ? "yes" : "no";
+};
+
+type Warn = (message: string) => void;
+
+export type DropWatch = {
+  /** After prompt assembly (agent_start): the effective system prompt. */
+  prompt: (prompt: string | string[] | undefined, warn: Warn) => void;
+  /** Right before sending (before_provider_request): the provider payload. Never modifies it. */
+  payload: (payload: unknown, warn: Warn) => void;
+  /**
+   * After the response arrives (after_provider_response): checks the same payload object again, which
+   * catches extensions loaded after coz that edited it in place. One that returned a new payload
+   * object can't be seen from here.
+   */
+  responded: (warn: Warn) => void;
+  /** A new session: warn again if it happens there. */
+  reset: () => void;
+};
+
+/**
+ * Warn once per session when coz's section was dropped: by an extension replacing the whole system
+ * prompt (seen in the effective prompt), or by one rewriting the provider payload (seen in the request).
+ * `replaceHint` names the supported way to add to the prompt in this harness.
+ */
+export const dropWatch = (replaceHint: string): DropWatch => {
+  let warned = false;
+  let promptOk = true;
+  let last: unknown;
+  const rewritten =
+    "coz: the <coz> section was in the system prompt but not in the request sent to the model. An extension's before_provider_request handler most likely rewrote the system prompt in the payload.";
+  const once = (warn: Warn, m: string): void => {
+    if (warned) return;
+    warned = true;
+    warn(m);
+  };
+  return {
+    prompt: (p, warn) => {
+      promptOk = promptHasCoz(p);
+      if (!promptOk)
+        once(
+          warn,
+          `coz: the <coz> section is missing from this session's system prompt, so the model doesn't know coz exists. Another extension most likely replaced the whole prompt instead of adding to it (${replaceHint}).`,
+        );
+    },
+    payload: (payload, warn) => {
+      last = payload;
+      if (promptOk && payloadKeepsCoz(payload) === "no") once(warn, rewritten);
+    },
+    responded: (warn) => {
+      if (last !== undefined && promptOk && payloadKeepsCoz(last) === "no") once(warn, rewritten);
+      last = undefined;
+    },
+    reset: () => {
+      warned = false;
+      promptOk = true;
+      last = undefined;
+    },
+  };
+};
+
 // ---------- context guard ----------
 
 export const GUARD_BYTES = Number(process.env.COZ_GUARD_BYTES ?? 10_000);

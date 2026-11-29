@@ -7,6 +7,7 @@
  *   - tool_result (bash): context guard — oversized output from top-level `coz` commands is trimmed to head/tail
  *     with the full text saved to a file. Codemode's nested bash calls are left whole; the script filters them.
  *   - tool_call (bash): confirm `coz call` (or implicit `coz server.tool`) of tools that declare destructiveHint.
+ *   - agent_start + before_provider_request: warn once if another extension dropped the <coz> section.
  *   - /coz: status, login, logout, trust, restart.
  */
 import { existsSync } from "node:fs";
@@ -19,6 +20,7 @@ import {
   cozCallIds,
   cozSection,
   destructiveCheck,
+  dropWatch,
   flaggedCalls,
   guard,
   imageBlocks,
@@ -55,6 +57,7 @@ export default function coz(pi: ExtensionAPI) {
   };
 
   pi.on("session_start", async (_e, ctx) => {
+    drops.reset();
     await refreshServers(ctx.cwd);
   });
 
@@ -69,6 +72,23 @@ export default function coz(pi: ExtensionAPI) {
     const o = event.systemPromptOptions;
     o.skills.length = 0; // skills are found through `coz search`; /skill:name still works
     o.sections.coz = cozSection(servers, { images: "attached", codemode: true });
+  });
+
+  // ---- is the <coz> section still there once every extension has had its say? ----
+  // agent_start: after the whole before_agent_start chain, ctx.getSystemPrompt() is the prompt the run
+  // uses, so a forced/returned systemPrompt that dropped the section shows here. before_provider_request:
+  // the serialized request, for payload rewrites getSystemPrompt() can't see.
+  const drops = dropWatch(
+    "in before_agent_start, add to event.systemPromptOptions.sections or append to event.systemPrompt; returning a fresh systemPrompt or setting forceSystemPrompt replaces everything",
+  );
+  const warnIn = (ctx: ExtensionContext) => (m: string) => (ctx.hasUI ? ctx.ui.notify(m, "warning") : process.stderr.write(`${m}\n`));
+  pi.on("agent_start", async (_e, ctx) => drops.prompt(ctx.getSystemPrompt(), warnIn(ctx)));
+  pi.on("before_provider_request", (event, ctx) => {
+    drops.payload(event.payload, warnIn(ctx));
+    return undefined;
+  });
+  pi.on("after_provider_response", (_e, ctx) => {
+    drops.responded(warnIn(ctx));
   });
 
   // ---- context guard + image attachment ----
